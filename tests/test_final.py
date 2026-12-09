@@ -250,7 +250,7 @@ class OtherMods(LibCase):
 
 
 class RealCatalog(LibCase):
-    REAL = Path("E:/arrabha-test/site-pa/data/arabic-games.json")
+    REAL = Path(os.environ.get("ARRABHA_SITE_CATALOG", "_no_site_catalog_"))
 
     def test_real_catalog_is_accepted(self):
         if not self.REAL.is_file():
