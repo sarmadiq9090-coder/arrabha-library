@@ -43,6 +43,11 @@ CORRUPT_AR = ("وجدنا سجلّ تثبيت تالفاً لا نستطيع ق�
               "اضغط «فهمت» لنحفظه جانباً ونتابع؛ وبعدها يُنصح بطلب «التحقق من سلامة ملفات اللعبة» من Steam.")
 
 
+def _files(paths) -> str:
+    """File names for an Arabic sentence, each isolated so a Latin path never scrambles the line (FSI ... PDI)."""
+    return "، ".join(f"⁨{x}⁩" for x in paths)
+
+
 # ---------------------------------------------------------------- folders
 def _dir(name: str) -> Path:
     p = home() / name
@@ -93,7 +98,7 @@ def corrupt_journals() -> list[str]:
 def _refuse_if_blocked() -> None:
     bad = corrupt_journals()
     if bad:
-        raise LibraryError(CORRUPT_AR.format(files="، ".join(bad)), "journal_corrupt", ",".join(bad))
+        raise LibraryError(CORRUPT_AR.format(files=_files(bad)), "journal_corrupt", ",".join(bad))
 
 
 def acknowledge_corrupt() -> list[str]:
@@ -530,11 +535,11 @@ def _finish(j: dict, res: dict) -> dict:
     if res["failed"]:
         _save(j)                                       # keep the journal and the backups: try again later
         res["message_ar"] = ("تعذّر إرجاع بعض الملفات ({files}). أبقينا السجلّ والنسخ الاحتياطية؛ "
-                             "أغلق اللعبة وSteam ثم حاول مرة أخرى.").format(files="، ".join(res["failed"][:10]))
+                             "أغلق اللعبة وSteam ثم حاول مرة أخرى.").format(files=_files(res["failed"][:10]))
         return res
     journal_path(j["id"]).unlink(missing_ok=True)
     shutil.rmtree(backup_root(j["id"]), ignore_errors=True)
-    res["message_ar"] = KEPT_AR.format(files="، ".join(res["kept"][:20])) if res["kept"] else ""
+    res["message_ar"] = KEPT_AR.format(files=_files(res["kept"][:20])) if res["kept"] else ""
     return res
 
 
@@ -560,7 +565,7 @@ def _remove(gid: str) -> dict:
         bad = preflight_backups(j)
         if bad:
             raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً. اطلب من Steam "
-                               "«التحقق من سلامة ملفات اللعبة» لإرجاعها.".format(files="، ".join(bad[:10])),
+                               "«التحقق من سلامة ملفات اللعبة» لإرجاعها.".format(files=_files(bad[:10])),
                                "backup_bad", ",".join(bad))
         j["state"] = "removing"
         _save(j)
@@ -658,13 +663,13 @@ def verify(gid: str) -> dict:
     ok = not (missing or changed or reverted or upd)
     parts = []
     if reverted:
-        parts.append("أعاد Steam بعض ملفات اللعبة إلى الأصل: " + "، ".join(reverted[:10]))
+        parts.append("أعاد Steam بعض ملفات اللعبة إلى الأصل: " + _files(reverted[:10]))
     if missing:
-        parts.append("ملفات ناقصة: " + "، ".join(missing[:10]))
+        parts.append("ملفات ناقصة: " + _files(missing[:10]))
     if changed:
-        parts.append("ملفات تغيّرت: " + "، ".join(changed[:10]))
+        parts.append("ملفات تغيّرت: " + _files(changed[:10]))
     if upd:
-        parts.append("ملفات للعبة تغيّرت (ربما بتحديث للعبة) ولن نلمسها: " + "، ".join(upd[:10]))
+        parts.append("ملفات للعبة تغيّرت (ربما بتحديث للعبة) ولن نلمسها: " + _files(upd[:10]))
     msg = "التعريب سليم: كل الملفات كما ثبّتناها." if ok else "؛ ".join(parts) + "."
     return {"ok": ok, "missing": missing, "changed": changed, "reverted": reverted, "update_changed": upd,
             "repairable": bool(missing or changed or reverted), "message_ar": msg}
@@ -702,6 +707,7 @@ def repair(game: dict) -> dict:
                     if not p.exists() and d not in j["dirs"]:
                         j["dirs"].append(d)
             _save(j)                                    # new folders recorded before they are made
+            jobs.step("install")
             for rel in targets:
                 for d in _parents(rel):
                     p = safe_dst(game_dir, d)

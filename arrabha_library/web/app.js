@@ -127,8 +127,8 @@ function render() {
 
   const mine = s.games.filter((g) => g.mine);
   $("mine").hidden = mine.length === 0;
-  $("mine-grid").replaceChildren(...mine.map(card));
-  $("all-grid").replaceChildren(...s.games.map(card));
+  $("mine-grid").replaceChildren(...mine.map((g) => card(g, "m")));
+  $("all-grid").replaceChildren(...s.games.map((g) => card(g, "a")));
   $("count").textContent = s.games.length ? s.games.length + (s.query ? " نتيجة" : " تعريب") : "";
   $("installall").disabled = busyId !== null || !mine.some((g) => g.status.state === "ready");
   $("restoreall").disabled = busyId !== null;
@@ -158,7 +158,7 @@ const PILL = {
   unfinished: ["bad", "bad", "عملية لم تكتمل"],
 };
 
-function card(g) {
+function card(g, grid) {
   const st = g.status || {state: "no_game"};
   const [cls, ic, label] = st.state === "installed" && st.update_available ? ["warn", "down", "تحديث للتعريب متاح"] : (PILL[st.state] || PILL.no_game);
   const li = el("li", {class: "card", "data-id": g.id});
@@ -190,7 +190,7 @@ function card(g) {
 
   let confirmBox = null;
   if (st.state === "build_differs" || (st.state === "game_updated")) {
-    const id = "cf-" + g.id;
+    const id = "cf-" + grid + "-" + g.id;
     confirmBox = el("input", {type: "checkbox", id});
     const txt = st.state === "build_differs"
       ? "نسخة اللعبة عندك (" + st.game_build + ") تختلف عن النسخة التي جُرّب عليها التعريب (" + st.catalog_build + "). أفهم ذلك وأريد التثبيت."
@@ -296,8 +296,9 @@ document.addEventListener("click", (e) => {
 
 function okOrToast(r) { if (r && r.ok === false && r.message_ar) toast(r.message_ar, true); }
 function setResult(gid, text, bad) {
-  const n = document.querySelector(`[data-result="${CSS.escape(gid)}"]`);
-  if (n) { n.textContent = text; n.className = "result " + (bad ? "bad" : "ok"); }
+  document.querySelectorAll(`[data-result="${CSS.escape(gid)}"]`).forEach((n) => {
+    n.textContent = text; n.className = "result " + (bad ? "bad" : "ok");
+  });
 }
 
 /* ---------------------------------------------------------------- jobs */
@@ -313,15 +314,15 @@ async function runJob(path, g, body) {
 }
 
 function disableAll(on) {
-  document.querySelectorAll(".actions button, #installall, #restoreall").forEach((b) => { b.disabled = on; });
+  document.querySelectorAll(".actions button, #installall, #restoreall, #quit").forEach((b) => { b.disabled = on; });
 }
 
 function progressView(j) {
   const box = el("div", {class: "progress-inner"});
   const steps = el("ol", {class: "steps", "aria-label": "خطوات العملية"});
-  const at = STEPS.indexOf(j.step);
+  const at = (j.kind === "repair" ? ["download", "verify", "install"] : STEPS).indexOf(j.step);
   if (["install", "update", "reinstall", "repair", "download"].includes(j.kind)) {
-    const list = j.kind === "download" ? ["download", "verify"] : STEPS;
+    const list = j.kind === "download" ? ["download", "verify"] : j.kind === "repair" ? ["download", "verify", "install"] : STEPS;
     list.forEach((s, i) => steps.append(el("li", {class: i < at ? "done" : i === at ? "now" : null,
       "aria-current": i === at ? "step" : null, text: STEP_AR[s]})));
     box.append(steps);
@@ -351,8 +352,9 @@ function progressView(j) {
 
 function pollRender() {
   if (!lastJob || busyId === null) return;
-  const p = busyId ? document.querySelector(`[data-progress="${CSS.escape(busyId)}"]`) : null;
-  if (p) { p.hidden = false; p.replaceChildren(progressView(lastJob)); }
+  if (busyId) document.querySelectorAll(`[data-progress="${CSS.escape(busyId)}"]`).forEach((p) => {
+    p.hidden = false; p.replaceChildren(progressView(lastJob));
+  });
   disableAll(true);
 }
 
@@ -364,7 +366,7 @@ async function poll(id, g) {
     if (j.state === "done" || j.state === "error" || j.state === "gone") {
       busyId = null; lastJob = null;
       const r = j.result || {};
-      const bad = j.state !== "done" || r.ok === false;
+      const bad = (j.state !== "done" || r.ok === false) && r.code !== "cancelled";
       await load({quiet: true});
       const text = r.message_ar || (bad ? "لم تكتمل العملية." : "تمّ.");
       if (g) setResult(g.id, text, bad);
@@ -409,8 +411,8 @@ async function downloadOnly(g, choose) {
 async function chooseFolder(g) {
   disableAll(true);
   const r = await api("/api/choose-folder", {id: g.id});
-  disableAll(false);
-  if (r.ok) { toast("حفظنا مجلد اللعبة: " + r.folder); await load(); }
+  await load({quiet: true});
+  if (r.ok) toast("حفظنا مجلد اللعبة: " + r.folder);
   else if (r.message_ar) { toast(r.message_ar, !r.cancelled); setResult(g.id, r.message_ar, !r.cancelled); }
 }
 
@@ -442,6 +444,14 @@ $("restoreall").addEventListener("click", async () => {
 function openRequest(e) { e.preventDefault(); api("/api/open-page", {url: S ? S.request_url : ""}); }
 $("request").addEventListener("click", openRequest);
 $("refresh").addEventListener("click", () => load({refresh: true}));
+$("quit").addEventListener("click", async () => {
+  const r = await api("/api/quit", {});
+  if (r.ok) {
+    document.body.replaceChildren(el("main", {class: "closed"}, el("h1", {class: "brand", text: "أُغلقت مكتبة عرّبها"}),
+      el("p", {text: "يمكنك إغلاق هذه النافذة. افتح البرنامج من قائمة ابدأ متى شئت."})));
+    setTimeout(() => window.close(), 400);
+  } else if (r.message_ar) toast(r.message_ar, true);
+});
 
 /* ---------------------------------------------------------------- search */
 const q = $("q");

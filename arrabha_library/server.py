@@ -76,6 +76,8 @@ class State:
 
 
 STATE = State()
+INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
+QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
 
 
 def open_external(target: str) -> None:
@@ -185,6 +187,11 @@ def api_post(path: str, body: dict) -> dict:
         moved = installer.acknowledge_corrupt()
         STATE.invalidate()
         return {"ok": True, "moved": moved}
+    if path == "/api/quit":
+        if jobs.busy():
+            raise LibraryError("عملية جارية الآن. انتظر حتى تنتهي ثم أغلق البرنامج.", "busy")
+        QUIT.set()
+        return {"ok": True}
     if path == "/api/cancel":
         j = jobs.JOBS.get(int(body.get("job", 0) or 0))
         if j is not None and j.state == "running":
@@ -275,6 +282,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": False, "message_ar": "غير موجود"}, 404)
         except LibraryError as e:
             return self._error(e)
+        except Exception:  # noqa: BLE001 - plain Arabic, never a dropped connection or a traceback
+            log.exception("GET %s failed", u.path)
+            return self.send_json({"ok": False, "code": "internal", "message_ar": INTERNAL_AR}, 500)
 
     def do_POST(self):
         if not self._host_ok():
@@ -301,6 +311,9 @@ class Handler(BaseHTTPRequestHandler):
             log.exception("request failed")
             return self.send_json({"ok": False, "code": "os", "message_ar": "تعذّر إتمام العملية: "
                                    + (e.strerror or "خطأ في الملفات") + ". حاول مرة أخرى."}, 500)
+        except Exception:  # noqa: BLE001
+            log.exception("POST %s failed", self.path)
+            return self.send_json({"ok": False, "code": "internal", "message_ar": INTERNAL_AR}, 500)
 
 
 class AppServer(ThreadingHTTPServer):

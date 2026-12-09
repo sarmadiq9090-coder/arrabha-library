@@ -130,6 +130,57 @@ class E2E(LibCase):
                                capture_output=True, timeout=30)
             self.assertEqual(r.returncode, 0)
             self.assertIn(f"127.0.0.1:{port}", r.stdout.decode("utf-8", "replace"))
+            # «أغلق البرنامج»: the server stops by itself
+            self.assertTrue(c.post("/api/quit", {})[1]["ok"])
+            p.wait(15)
+            self.assertEqual(p.returncode, 0)
+        finally:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(10)
+
+    def _run(self, args, env):
+        return subprocess.run([sys.executable, "-m", "arrabha_library", *args], cwd=REPO, env=env,
+                              capture_output=True, timeout=120)
+
+    def test_restore_all_cli(self):
+        from arrabha_library import installer
+        before = tree(self.game_dir)
+        installer.install(self.game())
+        env = dict(os.environ, ARRABHA_LIBRARY_EDGE="none", PYTHONIOENCODING="utf-8")
+        out = self.root / "restore.json"
+        r = self._run(["--restore-all", str(out)], env)
+        res = json.loads(out.read_text(encoding="utf-8"))
+        text = r.stdout.decode("utf-8", "replace")
+        if r.returncode == 0:
+            self.assertTrue(res["ok"])
+            self.assertEqual(tree(self.game_dir), before)
+            print("\n[e2e] --restore-all: removed (Steam not running)")
+        else:
+            self.assertEqual(r.returncode, 1, text)
+            self.assertIn("Steam", res["results"][0]["message_ar"])
+            print("\n[e2e] --restore-all: refused, Steam is running (reported, exit 1)")
+        self.assertIn("لعبة تجريبية", text)
+
+    def test_default_catalog_unavailable_is_plain_arabic(self):
+        port = server.free_port()
+        env = dict(os.environ, ARRABHA_LIBRARY_EDGE="none", PYTHONIOENCODING="utf-8")
+        env.pop("ARRABHA_LIBRARY_CATALOG")
+        p = subprocess.Popen([sys.executable, "-m", "arrabha_library", "--no-browser", "--port", str(port)], cwd=REPO,
+                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            c = Client(port)
+            for _ in range(100):
+                try:
+                    if c.get("/api/ping")[1].get("ok"):
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            code, s = c.get("/api/state")
+            self.assertEqual(code, 200)
+            if s["catalog"]["origin"] != "url":      # today the default URL answers 404 (HTML)
+                self.assertEqual(s["games"], [])
+                self.assertIn("تعذّر تحميل فهرس الترجمات", s["catalog"]["error_ar"])
         finally:
             p.terminate()
             p.wait(10)

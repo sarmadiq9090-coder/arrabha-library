@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -48,14 +49,28 @@ def edge_args(edge: str, url: str) -> list[str]:
             "--disable-features=msEdgeSidebarV2,msHubApps,EdgeCollections,msUndersideButton"]
 
 
-def open_window(url: str) -> None:
+def open_window(url: str) -> subprocess.Popen | None:
+    """The app window: Edge --app with the app's own profile (its process lives as long as the window), else the
+    default browser (no handle: the app is then closed with «أغلق البرنامج»)."""
     edge = edge_exe()
     if edge:
-        subprocess.Popen(edge_args(edge, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
-    else:
-        import webbrowser
-        webbrowser.open(url)
+        return subprocess.Popen(edge_args(edge, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    import webbrowser
+    webbrowser.open(url)
+    return None
+
+
+def watch(proc: subprocess.Popen | None, quit_event: threading.Event, poll_s: float = 1.0) -> None:
+    """Set ``quit_event`` when the Edge window's process ends; a running job is finished first."""
+    from . import jobs
+    if proc is None:
+        return
+    while proc.poll() is None and not quit_event.is_set():
+        time.sleep(poll_s)
+    while jobs.busy() is not None:           # never cut an install / removal: wait for it
+        time.sleep(poll_s)
+    quit_event.set()
 
 
 # ---------------------------------------------------------------- single instance
@@ -107,8 +122,9 @@ def running_url() -> str | None:
 
 def restore_all_cli(result: str | None) -> int:
     from . import catalog, installer
-    try:
-        names = {g["id"]: g["name_ar"] for g in (catalog.load_cached() or catalog.load())["games"]}
+    try:                                  # the cache only: the uninstaller never waits for the network
+        cached = catalog.load_cached() or (catalog.load() if not catalog.source().lower().startswith("http") else None)
+        names = {g["id"]: g["name_ar"] for g in (cached or {}).get("games", [])}
     except Exception:  # noqa: BLE001 - names are a courtesy; ids are enough
         names = {}
     r = installer.restore_all(names)
@@ -147,13 +163,18 @@ def main(argv=None) -> int:
         if a.restore_all is not None:
             return restore_all_cli(a.restore_all or None)
         from .common import write_json
-        from .server import make_server
+        from .server import QUIT, make_server
         httpd = make_server(a.port)
         url = f"http://127.0.0.1:{httpd.server_address[1]}/"
         write_json(info_file(), {"url": url, "pid": os.getpid()})
         print(f"Arrabha Library: {url}", flush=True)
+
+        def stopper():
+            QUIT.wait()
+            httpd.shutdown()
+        threading.Thread(target=stopper, daemon=True).start()
         if not a.no_browser:
-            threading.Timer(0.3, open_window, args=(url,)).start()
+            threading.Thread(target=watch, args=(open_window(url), QUIT), daemon=True).start()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

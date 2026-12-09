@@ -189,6 +189,15 @@ def _decode(raw: bytes):
 def load(src: str | None = None) -> dict:
     """{games, skipped, origin: url|file|cache, updated, warning_ar, error_ar}. Never raises."""
     src = src or source()
+    try:
+        return _load(src)
+    except Exception:  # noqa: BLE001 - a surprise becomes the plain "unavailable" state
+        log.exception("catalog load failed")
+        return {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": UNAVAILABLE_AR,
+                "source": src, "library": None}
+
+
+def _load(src: str) -> dict:
     res = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "", "source": src,
            "library": None}
     if src.lower().startswith(("https://", "http://")):

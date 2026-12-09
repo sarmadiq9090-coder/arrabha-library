@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import urllib.error
 import urllib.request
@@ -66,7 +67,7 @@ def _open(url: str, timeout: int = TIMEOUT, hosts: frozenset = ALLOWED_HOSTS, ac
         raise
     except urllib.error.HTTPError as e:
         raise LibraryError(NET_AR.format(why=f"HTTP {e.code}"), "http", str(e.code)) from e
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
         raise LibraryError(NET_AR.format(why="لا اتصال بالموقع"), "network", str(e)[:300]) from e
     final = resp.geturl() or url
     if not allowed_url(final, hosts):
@@ -87,7 +88,7 @@ def _stream(resp, cap: int, sink) -> tuple[int, str]:
     while True:
         try:
             b = resp.read(1 << 20)
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             raise LibraryError(NET_AR.format(why="انقطع الاتصال أثناء التنزيل"), "network", str(e)[:200]) from e
         if not b:
             break
