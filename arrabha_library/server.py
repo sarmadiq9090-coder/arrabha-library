@@ -6,9 +6,12 @@ import logging
 import mimetypes
 import os
 import re
+import hmac
+import secrets
 import socket
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -77,12 +80,48 @@ class State:
 STATE = State()
 INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
 QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
+TOKEN = secrets.token_urlsafe(24)        # per run; the window gets it in the URL fragment, every /api/* call sends it
+TOKEN_HEADER = "X-Arrabha-Token"
+
+
+class Life:
+    """The page's heartbeat: it pings every 10 s and says bye when it is closed."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pinged = False
+        self.last = 0.0
+        self.bye = 0.0
+
+    def seen(self, now: float | None = None):
+        with self.lock:
+            self.pinged, self.last = True, time.monotonic() if now is None else now
+
+    def gone(self, now: float | None = None):
+        with self.lock:
+            self.bye = time.monotonic() if now is None else now
+
+    def should_quit(self, window_alive: bool, now: float | None = None, silence_s: float = 30.0,
+                    bye_grace_s: float = 5.0) -> bool:
+        """Never before the first ping. Bye then no ping within the grace (a reload pings again): quit. Silence
+        over ``silence_s`` while no window process of ours is alive: quit."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if not self.pinged:
+                return False
+            if self.bye > self.last and now - self.bye > bye_grace_s:
+                return True
+            return not window_alive and now - self.last > silence_s
+
+
+LIFE = Life()
 
 
 def open_external(target: str) -> None:
     """A link or steam:// URI through Windows' own handler (the default browser / the Steam client). Patched in
     tests. Never an executable path."""
-    os.startfile(target)  # noqa: S606 - only https:// and steam://rungameid/<digits> reach here
+    os.startfile(target)  # noqa: S606 - only https://, steam://rungameid/<digits>, windowsdefender://threat/ and
+    # the folder of the diagnostics file just saved reach here
 
 
 def pick_folder(title: str) -> str:
@@ -206,6 +245,20 @@ def api_post(path: str, body: dict) -> dict:
         return diagnostics.preview({g["id"]: g["name_ar"] for g in STATE.catalog()["games"]})
     if path == "/api/diagnostics-save":
         return diagnostics.save(str(body.get("token", "")))
+    if path == "/api/open-security":                     # Windows Security → protection history (never «turn off»)
+        open_external("windowsdefender://threat/")
+        return {"ok": True}
+    if path == "/api/open-diagnostics-folder":
+        d = diagnostics.LAST_SAVED.get("dir")
+        if not d or not Path(d).is_dir():
+            raise LibraryError("لم نحفظ ملف تشخيص بعد.", "no_file")
+        open_external(str(d))
+        return {"ok": True}
+    if path == "/api/heartbeat":
+        return {"ok": True}
+    if path == "/api/bye":
+        LIFE.gone()
+        return {"ok": True}
     if path == "/api/quit":
         if jobs.busy():
             raise LibraryError("عملية جارية الآن. انتظر حتى تنتهي ثم أغلق البرنامج.", "busy")
@@ -257,6 +310,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _token_ok(self, query: dict | None = None) -> bool:
+        got = self.headers.get(TOKEN_HEADER) or ""
+        if not got and query is not None:            # <img src> cannot send a header: covers only
+            got = (query.get("t") or [""])[0]
+        if hmac.compare_digest(got.encode(), TOKEN.encode()):
+            if not self.path.startswith("/api/bye"):
+                LIFE.seen()
+            return True
+        return False
+
     def _send(self, code: int, data: bytes, ctype: str, extra: dict | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -291,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
                          ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
                          ".ico": "image/x-icon"}.get(p.suffix) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
                 return self._send(200, p.read_bytes(), ctype)
+            if u.path.startswith("/api/") and not self._token_ok(q if u.path.startswith("/api/cover/") else None):
+                return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
             if u.path == "/api/ping":
                 return self.send_json({"ok": True, "app": "arrabha-library", "version": VERSION})
             if u.path == "/api/state":
@@ -314,6 +379,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._host_ok():
+            return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
+        if not self._token_ok():
             return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.send_json({"ok": False, "message_ar": "مرفوض"}, 415)

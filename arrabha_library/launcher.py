@@ -46,6 +46,9 @@ def edge_args(edge: str, url: str) -> list[str]:
     prof = home() / "window" / "edge"
     return [edge, f"--app={url}", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
             "--disable-sync", "--lang=ar", "--window-size=1180,820",
+            # the page's 10 s heartbeat must keep running while the window is minimised or covered
+            "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
             "--disable-features=msEdgeSidebarV2,msHubApps,EdgeCollections,msUndersideButton"]
 
 
@@ -61,12 +64,16 @@ def open_window(url: str) -> subprocess.Popen | None:
     return None
 
 
-def watch(proc: subprocess.Popen | None, quit_event: threading.Event, poll_s: float = 1.0) -> None:
-    """Set ``quit_event`` when the Edge window's process ends; a running job is finished first."""
+def watch(proc: subprocess.Popen | None, quit_event: threading.Event, poll_s: float = 1.0, life=None) -> None:
+    """Set ``quit_event`` when the page is gone: it said bye, or its heartbeat stopped while no Edge process of ours
+    is alive. An Edge process that ends at once (it handed the URL to a window already open) is not a close. A
+    running job is finished first."""
     from . import jobs
-    if proc is None:
-        return
-    while proc.poll() is None and not quit_event.is_set():
+    from .server import LIFE
+    life = life or LIFE
+    while not quit_event.is_set():
+        if life.should_quit(proc is not None and proc.poll() is None):
+            break
         time.sleep(poll_s)
     while jobs.busy() is not None:           # never cut an install / removal: wait for it
         time.sleep(poll_s)
@@ -110,11 +117,14 @@ def info_file() -> Path:
 
 
 def running_url() -> str | None:
+    """The running instance's window URL (with its session token), or None."""
     try:
-        url = json.loads(info_file().read_text(encoding="utf-8"))["url"]
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "api/ping", timeout=3) as r:
+        info = json.loads(info_file().read_text(encoding="utf-8"))
+        url, token = info["url"], info["token"]
+        req = urllib.request.Request(url + "api/ping", headers={"X-Arrabha-Token": token})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3) as r:
             if json.loads(r.read()).get("app") == "arrabha-library":
-                return url
+                return f"{url}#t={token}"
     except (OSError, ValueError, KeyError):
         pass
     return None
@@ -165,16 +175,16 @@ def main(argv=None) -> int:
         url = running_url()
         if url and not a.no_browser:
             open_window(url)                  # the running instance: just show it
-        print(f"already running: {url or '?'}", flush=True)
+        print(f"already running: {url.split('#', 1)[0] if url else '?'}", flush=True)   # never the token
         return 0
     try:
         if a.restore_all is not None:
             return restore_all_cli(a.restore_all or None)
         from .common import write_json
-        from .server import QUIT, make_server
+        from .server import QUIT, TOKEN, make_server
         httpd = make_server(a.port)
         url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-        write_json(info_file(), {"url": url, "pid": os.getpid()})
+        write_json(info_file(), {"url": url, "pid": os.getpid(), "token": TOKEN})
         print(f"Arrabha Library: {url}", flush=True)
 
         def stopper():
@@ -182,7 +192,7 @@ def main(argv=None) -> int:
             httpd.shutdown()
         threading.Thread(target=stopper, daemon=True).start()
         if not a.no_browser:
-            threading.Thread(target=watch, args=(open_window(url), QUIT), daemon=True).start()
+            threading.Thread(target=watch, args=(open_window(f"{url}#t={TOKEN}"), QUIT), daemon=True).start()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

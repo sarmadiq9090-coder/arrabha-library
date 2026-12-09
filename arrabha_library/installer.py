@@ -41,8 +41,8 @@ UNKNOWN_AR = ("هذه الملفات استبدلها تعريب ثُبّت يد
               "«التحقق من سلامة ملفات اللعبة».")
 HAND_AR = "يبدو أن التعريب مثبّت يدوياً"
 COMPAT_AR = {True: "متوافق مع نسختك", False: "غير مجرَّب على نسختك", None: "نسخة اللعبة غير معروفة"}
-KEPT_AR = ("تركنا هذه الملفات كما هي لأنها تغيّرت بعد التثبيت (ربما حدّثتها اللعبة أو عدّلتها أنت): {files}. "
-           "إن أردت إرجاع اللعبة إلى أصلها تماماً فاطلب من Steam «التحقق من سلامة ملفات اللعبة».")
+KEPT_AR = ("إن غيّر تحديثٌ للعبة أو أنت أحد ملفاتها بعد التثبيت، نتركه كما هو ونخبرك باسمه. وهذه هي الملفات التي "
+           "تركناها: {files}. لإرجاع اللعبة إلى أصلها تماماً افتح Steam واطلب «التحقق من سلامة ملفات اللعبة».")
 CORRUPT_AR = ("وجدنا سجلّ تثبيت تالفاً لا نستطيع قراءته ({files}). أوقفنا التثبيت والإزالة للأمان. "
               "اضغط «فهمت» لنحفظه جانباً ونتابع؛ وبعدها يُنصح بطلب «التحقق من سلامة ملفات اللعبة» من Steam.")
 
@@ -199,6 +199,89 @@ def _fsync_copy(src: Path, dst: Path) -> None:
         os.fsync(b.fileno())
 
 
+# ---------------------------------------------------------------- antivirus: detect, never evade
+AV_AR = ("يبدو أن برنامج الحماية حذف أو منع ملفاً من التعريب ({file}). هذه ملفات تعريب معروفة (BepInEx/XUnity) "
+         "وليست ضارة. يمكنك استرجاعه من سجل الحماية في Windows Security ثم الضغط على «أعد المحاولة».")
+RETRY_DELAYS = (0.5, 1.0, 2.0)               # a file locked by a scan: three more tries before failing
+_sleep = time.sleep                          # patched in tests
+WIN_SHARING = (32, 33)                       # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+WIN_VIRUS = 225                              # ERROR_VIRUS_INFECTED
+
+
+def av_events_file() -> Path:
+    return home() / "av-events.json"
+
+
+def av_events() -> list[dict]:
+    try:
+        d = json.loads(av_events_file().read_text(encoding="utf-8"))
+        return [x for x in d if isinstance(x, dict)] if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _av(gid: str, rel: str, kind: str, detail: str = "", j: dict | None = None) -> LibraryError:
+    """Record the event (file NAME only) and return the plain Arabic error for the card."""
+    name = rel.rsplit("/", 1)[-1]
+    ev = {"time": time.strftime("%Y-%m-%d %H:%M"), "id": gid, "file": name, "kind": kind}
+    try:
+        write_json(av_events_file(), (av_events() + [ev])[-50:])
+    except OSError:
+        pass
+    if j is not None:
+        j.setdefault("av_events", []).append(ev)
+    log.warning("antivirus? %s %s: %s %s", gid, name, kind, detail[:200])
+    return LibraryError(AV_AR.format(file=_files([name])), "antivirus", f"{kind}: {name}")
+
+
+def _write_checked(src: Path, dst: Path, sha: str, gid: str, rel: str, j: dict | None = None) -> None:
+    """temp copy, verify, replace, then check the file is still there with its sha256. A lock (a scan in progress) is
+    retried 3 times, 0.5 / 1 / 2 s apart. A blocked or vanished file is an antivirus event."""
+    tmp = dst.with_name(dst.name + TMP_SUFFIX)
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            _fsync_copy(src, tmp)
+            if sha256_file(tmp) != sha:
+                tmp.unlink(missing_ok=True)
+                raise LibraryError("فشل التحقق من ملف بعد نسخه.", "verify", rel)
+            os.replace(tmp, dst)
+            break
+        except LibraryError:
+            raise
+        except FileNotFoundError as e:
+            _unlink_quiet(tmp)
+            if not dst.parent.is_dir():
+                raise
+            raise _av(gid, rel, "vanished", str(e), j) from e
+        except OSError as e:
+            _unlink_quiet(tmp)
+            if getattr(e, "winerror", None) == WIN_VIRUS:
+                raise _av(gid, rel, "blocked", str(e), j) from e
+            locked = isinstance(e, PermissionError) or getattr(e, "winerror", None) in WIN_SHARING
+            if not locked:
+                raise
+            if delay is None:
+                raise _av(gid, rel, "locked", str(e), j) from e
+            _sleep(delay)
+    still_there(dst, sha, gid, rel, j)
+
+
+def still_there(dst: Path, sha: str, gid: str, rel: str, j: dict | None = None) -> None:
+    try:
+        ok = dst.is_file() and sha256_file(dst) == sha
+    except OSError:
+        ok = False
+    if not ok:
+        raise _av(gid, rel, "vanished", "missing after write", j)
+
+
+def _unlink_quiet(p: Path) -> None:
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _space(path: Path) -> int:
     p = Path(path)
     while not p.exists() and p.parent != p:
@@ -299,6 +382,26 @@ def hand_installed(game: dict, loc: dict | None) -> bool:
         return False
 
 
+OTHER_MODS_AR = "في مجلد اللعبة تعديلات أخرى ({dirs}). أزلها أولاً أو تحقّق من سلامة ملفات اللعبة في Steam، ثم أعد المحاولة."
+
+
+def other_mods(game: dict, loc: dict | None) -> list[str]:
+    """Top-level folders the translation brings (removal.dirs without '/', e.g. BepInEx, dotnet) that are already in
+    the game folder while we have no journal and it is not this translation installed by hand: someone else's mods."""
+    if not loc or load_journal(game["id"]) is not None or hand_installed(game, loc):
+        return []
+    root = Path(loc["dir"])
+    out = []
+    for d in (game.get("removal") or {}).get("dirs", []):
+        if "/" not in d:
+            try:
+                if safe_dst(root, d).exists():
+                    out.append(d)
+            except LibraryError:
+                pass
+    return out
+
+
 def previous_version(gid: str, current: str) -> dict | None:
     """The kept zip of the previous translation version: {version, path, meta} or None."""
     root = versions_root(gid)
@@ -349,11 +452,17 @@ def status(game: dict) -> dict:
                 out.update(check_ar=v["message_ar"])
         if j.get("version") != game.get("version"):
             out["update_available"] = True
+            if loc and build_match(game, loc) is False:
+                out.update(update_build_differs=True, game_build=loc["buildid"],
+                           catalog_build="، ".join(game.get("tested_builds") or [game.get("build_id", "")]))
         return out
     if not loc:
         return {**base, "state": "no_game", "can_choose": bool(game.get("detect"))}
     if hand_installed(game, loc):
         return {**base, "state": "hand_installed", "message_ar": HAND_AR}
+    mods = other_mods(game, loc)
+    if mods:
+        return {**base, "state": "other_mods", "message_ar": OTHER_MODS_AR.format(dirs="، ".join(mods))}
     if build_match(game, loc) is False:
         return {**base, "state": "build_differs", "game_build": loc["buildid"],
                 "catalog_build": "، ".join(game.get("tested_builds") or [game.get("build_id", "")])}
@@ -412,9 +521,14 @@ def _extract(game: dict, with_zip: bool = False):
             for rel, info in members.items():
                 dst = staging.joinpath(*rel.split("/"))
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info) as a, open(dst, "wb") as b:
-                    shutil.copyfileobj(a, b, 1 << 20)
-                written[rel] = sha256_file(dst)
+                try:
+                    with zf.open(info) as a, open(dst, "wb") as b:
+                        shutil.copyfileobj(a, b, 1 << 20)
+                    written[rel] = sha256_file(dst)
+                except OSError as e:
+                    if getattr(e, "winerror", None) == WIN_VIRUS or isinstance(e, (PermissionError, FileNotFoundError)):
+                        raise _av(game["id"], rel, "blocked", str(e)) from e
+                    raise
     except zipfile.BadZipFile as e:
         shutil.rmtree(staging, ignore_errors=True)
         raise LibraryError("ملف التعريب تالف.", "bad_zip", str(e)) from e
@@ -441,6 +555,9 @@ def _install(game: dict, confirm_build: bool) -> dict:
         raise LibraryError("نسخة اللعبة عندك تختلف عن النسخة التي جُرّب عليها التعريب. "
                            "إن أردت المتابعة فأكّد ذلك أولاً.", "build_mismatch",
                            f"game {loc['buildid']} catalog {game.get('tested_builds') or game.get('build_id')}")
+    mods = other_mods(game, loc)
+    if mods:
+        raise LibraryError(OTHER_MODS_AR.format(dirs="، ".join(mods)), "other_mods", ",".join(mods))
     game_dir = Path(loc["dir"])
     steam.refuse_if_running(game_dir, _check_steam(loc))
     staging, written, zpath = _extract(game, with_zip=True)
@@ -497,15 +614,14 @@ def _install(game: dict, confirm_build: bool) -> dict:
             if not p.exists():
                 p.mkdir()
         for n, rel in enumerate(written, 1):
-            dst = safe_dst(game_dir, rel)
-            tmp = dst.with_name(dst.name + TMP_SUFFIX)
-            _fsync_copy(staging.joinpath(*rel.split("/")), tmp)
-            if sha256_file(tmp) != written[rel]:
-                raise LibraryError("فشل التحقق من ملف بعد نسخه.", "verify", rel)
-            os.replace(tmp, dst)
+            _write_checked(staging.joinpath(*rel.split("/")), safe_dst(game_dir, rel), written[rel], gid, rel, j)
             if _after_file:
                 _after_file(n)
+        for rel, sha in written.items():           # once more at the end: a scanner may remove a file a bit later
+            still_there(safe_dst(game_dir, rel), sha, gid, rel, j)
     except Exception as e:  # noqa: BLE001 - an ordinary failure: undo now (a crash is undone at the next start)
+        if j.get("av_events"):
+            _save(j)
         res = rollback(j)
         shutil.rmtree(staging, ignore_errors=True)
         if isinstance(e, LibraryError):
@@ -677,6 +793,11 @@ def recover_all() -> list[dict]:
         for gid, j in good.items():
             if j["state"] in ("installed", "disabled"):
                 continue
+            if not Path(j["game_dir"]).is_dir():                  # drive unplugged / game moved: keep the journal
+                log.warning("unfinished %s of %s: game folder not found, kept for later", j["state"], gid)
+                out.append({"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
+                            "لم نجد مجلد اللعبة (هل القرص مفصول؟)، فأبقينا السجلّ لنكمل حين يعود."})
+                continue
             if j["state"] in ("disabling", "enabling"):           # finish what was started: each step repeats safely
                 try:
                     res = _disable_steps(j) if j["state"] == "disabling" else _enable_steps(j)
@@ -705,6 +826,24 @@ def _readme(zpath: Path) -> str:
     return ""
 
 
+def chosen_download_folders() -> list[str]:
+    try:
+        d = json.loads((home() / "download-folders.json").read_text(encoding="utf-8"))
+        return [x for x in d if isinstance(x, str)] if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _remember_download_folder(folder: Path) -> None:
+    """Only so the diagnostics file can hide it."""
+    d = chosen_download_folders()
+    if str(folder) not in d:
+        try:
+            write_json(home() / "download-folders.json", (d + [str(folder)])[-20:])
+        except OSError:
+            pass
+
+
 def default_downloads() -> Path:
     return Path(os.environ.get("USERPROFILE") or Path.home()) / "Downloads"
 
@@ -717,6 +856,8 @@ def download_only(game: dict, folder: str | None = None) -> dict:
     dest = Path(folder) if folder else default_downloads()
     if not dest.is_dir() or is_reparse(dest):
         raise LibraryError("المجلد المختار غير موجود.", "bad_folder", str(dest))
+    if folder:
+        _remember_download_folder(dest)
     zpath = _obtain_zip(game)
     base = f"{game['id']}-{game.get('version') or 'arabic'}"
     base = "".join(c if c.isalnum() or c in "-._" else "_" for c in base)
@@ -770,8 +911,12 @@ def verify(gid: str) -> dict:
     if upd:
         parts.append("ملفات للعبة تغيّرت (ربما بتحديث للعبة) ولن نلمسها: " + _files(upd[:10]))
     msg = "التعريب سليم: كل الملفات كما ثبّتناها." if ok else "؛ ".join(parts) + "."
-    return {"ok": ok, "missing": missing, "changed": changed, "reverted": reverted, "update_changed": upd,
-            "repairable": bool(missing or changed or reverted), "message_ar": msg}
+    out = {"ok": ok, "missing": missing, "changed": changed, "reverted": reverted, "update_changed": upd,
+           "repairable": bool(missing or changed or reverted), "message_ar": msg}
+    if missing:                       # Steam never deletes a file it does not know: likely the antivirus
+        out["antivirus"] = True
+        out["antivirus_ar"] = AV_AR.format(file=_files([m.rsplit("/", 1)[-1] for m in missing[:5]]))
+    return out
 
 
 def _expected(j: dict, rel: str) -> str:
@@ -811,13 +956,12 @@ def repair(game: dict) -> dict:
                     p = safe_dst(game_dir, d)
                     if not p.exists():
                         p.mkdir()
-                dst = safe_dst(game_dir, rel)
-                tmp = dst.with_name(dst.name + TMP_SUFFIX)
-                _fsync_copy(staging.joinpath(*rel.split("/")), tmp)
-                if sha256_file(tmp) != _expected(j, rel):
-                    tmp.unlink(missing_ok=True)
-                    raise LibraryError("فشل التحقق من ملف بعد نسخه.", "verify", rel)
-                os.replace(tmp, dst)
+                try:
+                    _write_checked(staging.joinpath(*rel.split("/")), safe_dst(game_dir, rel), _expected(j, rel),
+                                   gid, rel, j)
+                except LibraryError:
+                    _save(j)
+                    raise
             _save(j)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -850,6 +994,8 @@ def _reapply(snap: Path) -> None:
     s = json.loads((snap / "journal.json").read_text(encoding="utf-8"))
     j, have = s["journal"], s["files"]
     game_dir = Path(j["game_dir"])
+    if journal_path(j["id"]).exists():                 # a live journal owns backups/<id>: never replaced from here
+        raise LibraryError("عملية أخرى لم تكتمل لهذه اللعبة.", "unfinished")
     if (snap / "backups").is_dir():
         shutil.rmtree(backup_root(j["id"]), ignore_errors=True)
         shutil.copytree(snap / "backups", backup_root(j["id"]))
@@ -881,11 +1027,31 @@ def update(game: dict, confirm_build: bool = False) -> dict:
 
 
 def _update(game: dict, confirm_build: bool) -> dict:
+    """Everything that can fail without touching the game comes first (build check, download, sha256): a network
+    failure leaves the installed version exactly as it was. Then: remove the old, install the new from the verified
+    file; if that install fails and undid itself, the old translation is put back from a snapshot. If it could not undo
+    itself (its journal is still there) nothing more is done here: recover_all finishes it at the next start."""
     _refuse_if_blocked()
     gid = game["id"]
     j = _need_state(load_journal(gid))
     old_version = j.get("version", "")
-    steam.refuse_if_running(Path(j["game_dir"]), _check_steam(j))
+    game_dir = Path(j["game_dir"])
+    if not game_dir.is_dir():
+        raise LibraryError("لم نجد مجلد اللعبة. هل أزلت اللعبة من Steam؟", "no_game")
+    steam.refuse_if_running(game_dir, _check_steam(j))
+    if game.get("install") != "copy":
+        raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
+    loc = locate(game)
+    if build_match(game, loc) is False and not confirm_build:
+        raise LibraryError("نسخة اللعبة عندك تختلف عن النسخة التي جُرّب عليها التعريب. "
+                           "إن أردت المتابعة فأكّد ذلك أولاً. لم نغيّر شيئاً.", "build_mismatch")
+    bad = preflight_backups(j)
+    if bad:
+        raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً.".format(
+            files=_files(bad[:10])), "backup_bad", ",".join(bad))
+    zpath = _obtain_zip(game)                       # download + sha256: the game is not touched yet
+    downloaded = not game.get("zip_local")
+    new = dict(game, zip_local=str(zpath))
     snap = _dir("update-snap") / gid
     _snapshot(j, snap)
     try:
@@ -893,20 +1059,25 @@ def _update(game: dict, confirm_build: bool) -> dict:
         if not r["ok"]:
             return r
         try:
-            res = _install(game, confirm_build)
+            res = _install(new, True)               # the build question was answered above
         except Exception as e:
+            ar = e.ar if isinstance(e, LibraryError) else "تعذّر تثبيت النسخة الجديدة."
+            if journal_path(gid).exists():          # the failed install could not undo itself: never touch its backups
+                raise LibraryError(f"فشل التحديث: {ar} أغلق البرنامج وافتحه من جديد ليُكمل إرجاع اللعبة.",
+                                   getattr(e, "code", "update_failed"), str(e)) from e
             try:
                 _reapply(snap)
                 back = "أرجعنا التعريب السابق كما كان."
             except Exception as e2:  # noqa: BLE001
                 log.error("update: could not put the previous translation back: %s", e2)
                 back = "وتعذّر إرجاع التعريب السابق؛ اللعبة على أصلها، ويمكنك تثبيت التعريب من جديد."
-            ar = e.ar if isinstance(e, LibraryError) else "تعذّر تثبيت النسخة الجديدة."
             raise LibraryError(f"فشل التحديث: {ar} {back}", getattr(e, "code", "update_failed"), str(e)) from e
         _prune_versions(gid, {old_version, game.get("version", "")})
         return res
     finally:
         shutil.rmtree(snap, ignore_errors=True)
+        if downloaded:
+            zpath.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- kept versions («ارجع للنسخة السابقة»)

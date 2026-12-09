@@ -127,11 +127,11 @@ class InstallRemove(LibCase):
         self.assertNotIn("BepInEx", after)
 
     def test_existing_file_at_added_path_is_backed_up(self):
-        (self.game_dir / "BepInEx" / "plugins").mkdir(parents=True)
-        (self.game_dir / "BepInEx" / "plugins" / "ArabicFix.dll").write_bytes(b"someone else's file")
+        (self.game_dir / "Data" / "ar").mkdir(parents=True)       # (a whole BepInEx/ of others is refused: test_final)
+        (self.game_dir / "Data" / "ar" / "new.txt").write_bytes(b"someone else's file")
         before = tree(self.game_dir)
         installer.install(self.game())
-        self.assertIn("BepInEx/plugins/ArabicFix.dll", installer.load_journal("fake-game")["replaced"])
+        self.assertIn("Data/ar/new.txt", installer.load_journal("fake-game")["replaced"])
         installer.remove("fake-game")
         self.assertEqual(tree(self.game_dir), before)
 
@@ -301,6 +301,18 @@ class Features(LibCase):
         self.write_catalog()
         with self.assertRaises(LibraryError) as c:
             installer.update(self.game())
+        self.assertIn("لم نغيّر شيئاً", c.exception.ar)            # checked before anything was removed
+        self.assertEqual(tree(self.game_dir), v2_tree)
+        # v3 good but a write fails half-way: the new install undoes itself and v2 is put back
+        self.games[0] = self.entry("fake-game", APPID, "100", "pkg3b.zip", V1, version="3.0")
+        self.write_catalog()
+
+        def boom(n):
+            if n == 2:
+                raise OSError("disk error")
+        with mock.patch.object(installer, "_after_file", boom):
+            with self.assertRaises(LibraryError) as c:
+                installer.update(self.game())
         self.assertIn("أرجعنا التعريب السابق", c.exception.ar)
         self.assertEqual(tree(self.game_dir), v2_tree)
         j = installer.load_journal("fake-game")

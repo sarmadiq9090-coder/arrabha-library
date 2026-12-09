@@ -19,6 +19,7 @@
     <button id="qclear" class="iconbtn" type="button" hidden aria-label="امسح البحث">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
     </button>
+    <span id="count" class="count small soft"></span>
   </div>
   <div class="catinfo">
     <span id="catdate" class="small soft"></span>
@@ -32,7 +33,10 @@
   <section id="mine" aria-labelledby="mine-h" hidden>
     <div class="sechead">
       <h2 id="mine-h">ألعابك المتوافقة</h2>
-      <button id="installall" class="secondary" type="button">ثبّت كل تعريبات ألعابي</button>
+      <span class="withwhy">
+        <button id="installall" class="secondary" type="button" aria-describedby="installall-why">ثبّت كل تعريبات ألعابي</button>
+        <span id="installall-why" class="why" hidden></span>
+      </span>
     </div>
     <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس.</p>
     <ul id="mine-grid" class="grid" role="list"></ul>
@@ -41,7 +45,6 @@
   <section id="all" aria-labelledby="all-h" tabindex="-1">
     <div class="sechead">
       <h2 id="all-h">كل التعريبات</h2>
-      <span id="count" class="small soft"></span>
     </div>
     <ul id="all-grid" class="grid" role="list"></ul>
     <div id="empty" class="empty" hidden></div>

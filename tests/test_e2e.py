@@ -20,12 +20,16 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 class Client:
-    def __init__(self, port: int):
+    def __init__(self, port: int, token: str | None = None):
         self.base = f"http://127.0.0.1:{port}"
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.token = token if token is not None else server.TOKEN
+
+    def _h(self, headers):
+        return {server.TOKEN_HEADER: self.token, **(headers or {})}
 
     def get(self, path, headers=None):
-        req = urllib.request.Request(self.base + path, headers=headers or {})
+        req = urllib.request.Request(self.base + path, headers=self._h(headers))
         try:
             with self.opener.open(req, timeout=90) as r:
                 return r.status, json.loads(r.read())
@@ -33,7 +37,7 @@ class Client:
             return e.code, json.loads(e.read() or b"{}")
 
     def post(self, path, body, ctype="application/json", headers=None):
-        h = {"Content-Type": ctype, **(headers or {})}
+        h = self._h({"Content-Type": ctype, **(headers or {})})
         req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), headers=h, method="POST")
         try:
             with self.opener.open(req, timeout=30) as r:
@@ -52,6 +56,22 @@ class Client:
         raise AssertionError("job did not finish")
 
 
+def wait_up(port: int) -> Client:
+    """A real process: its session token is in home/instance.json."""
+    from arrabha_library import launcher
+    for _ in range(200):
+        try:
+            info = json.loads(launcher.info_file().read_text(encoding="utf-8"))
+            if info["url"].endswith(f":{port}/"):
+                c = Client(port, info["token"])
+                if c.get("/api/ping")[1].get("ok"):
+                    return c
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(0.1)
+    raise AssertionError("server did not start")
+
+
 class E2E(LibCase):
     def _check_list_and_search(self, c: Client):
         code, s = c.get("/api/state")
@@ -68,6 +88,11 @@ class E2E(LibCase):
         self.assertEqual(c.post("/api/install", {"id": "fake-game"}, headers={"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(c.get("/api/state", {"Sec-Fetch-Site": "cross-site"})[0], 403)
         self.assertEqual(c.get("/static/../server.py")[0], 404)
+        # the session token: required on every /api/* call
+        self.assertEqual(c.get("/api/state", {server.TOKEN_HEADER: ""})[0], 403)
+        self.assertEqual(c.get("/api/state", {server.TOKEN_HEADER: "wrong"})[0], 403)
+        self.assertEqual(c.post("/api/install", {"id": "fake-game"}, headers={server.TOKEN_HEADER: "wrong"})[0], 403)
+        self.assertEqual(c.get("/api/cover/fake-game?t=wrong", {server.TOKEN_HEADER: ""})[0], 403)
 
     def test_in_process_install_remove(self):
         httpd = server.make_server(0)
@@ -107,13 +132,7 @@ class E2E(LibCase):
         p = subprocess.Popen([sys.executable, "-m", "arrabha_library", "--no-browser", "--port", str(port)], cwd=REPO,
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
-            c = Client(port)
-            for _ in range(100):
-                try:
-                    if c.get("/api/ping")[1].get("ok"):
-                        break
-                except OSError:
-                    time.sleep(0.1)
+            c = wait_up(port)
             self._check_list_and_search(c)
             before = tree(self.game_dir)
             j = c.job("/api/install", {"id": "fake-game"})
@@ -130,6 +149,7 @@ class E2E(LibCase):
                                capture_output=True, timeout=30)
             self.assertEqual(r.returncode, 0)
             self.assertIn(f"127.0.0.1:{port}", r.stdout.decode("utf-8", "replace"))
+            self.assertNotIn(c.token, r.stdout.decode("utf-8", "replace"))
             # «أغلق البرنامج»: the server stops by itself
             self.assertTrue(c.post("/api/quit", {})[1]["ok"])
             p.wait(15)
@@ -169,13 +189,7 @@ class E2E(LibCase):
         p = subprocess.Popen([sys.executable, "-m", "arrabha_library", "--no-browser", "--port", str(port)], cwd=REPO,
                              env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            c = Client(port)
-            for _ in range(100):
-                try:
-                    if c.get("/api/ping")[1].get("ok"):
-                        break
-                except OSError:
-                    time.sleep(0.1)
+            c = wait_up(port)
             code, s = c.get("/api/state")
             self.assertEqual(code, 200)
             if s["catalog"]["origin"] != "url":      # today the default URL answers 404 (HTML)

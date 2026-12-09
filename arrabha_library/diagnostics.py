@@ -16,6 +16,7 @@ from .common import home
 
 LOG_LINES = 200
 _PENDING: dict[str, str] = {}               # token -> the exact previewed text
+LAST_SAVED: dict[str, Path] = {}             # "dir" -> the folder of the last saved file («افتح المجلد»)
 _LOCK = threading.Lock()
 
 
@@ -37,7 +38,12 @@ def _game_roots() -> list[str]:
         out += [str(x) for x in steam.libraries()]
     except Exception:  # noqa: BLE001
         pass
+    out += list(installer.chosen_paths().values())         # folders the user chose (paths.json)
+    out += installer.chosen_download_folders()
     return [x for x in out if x and len(x) > 3]
+
+
+DRIVE_PATH = re.compile(r"(?<![\w<])[A-Za-z]:[\\/][^\s\"'<>|,;]*")
 
 
 def scrub(text: str) -> str:
@@ -62,7 +68,7 @@ def scrub(text: str) -> str:
         u = os.environ.get(k)
         if u and len(u) >= 2:
             text = re.sub(r"(?<![\w])" + re.escape(u) + r"(?![\w])", "<USER>", text, flags=re.IGNORECASE)
-    return text
+    return DRIVE_PATH.sub("<PATH>", text)                  # any other drive path left: hidden too
 
 
 def _tail(p: Path, n: int) -> list[str]:
@@ -92,6 +98,9 @@ def build_text(names: dict | None = None) -> str:
         lines.append(f"    folders created ({len(j['dirs'])}): " + ", ".join(j["dirs"][:30]))
     if bad:
         lines.append("  unreadable journals: " + ", ".join(bad))
+    lines += ["", "antivirus events (file names only):"]
+    evs = installer.av_events()[-20:]
+    lines += [f"  {e.get('time', '')} {e.get('id', '')}: {e.get('file', '')} ({e.get('kind', '')})" for e in evs]         or ["  (none)"]
     lines += ["", f"log (last {LOG_LINES} lines):"]
     lines += ["  " + x for x in _tail(log_file(), LOG_LINES)] or ["  (empty)"]
     return scrub("\n".join(lines)) + "\n"
@@ -121,4 +130,6 @@ def save(token: str, folder: Path | None = None) -> dict:
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("diagnostics.txt", text)
     os.replace(tmp, target)
-    return {"ok": True, "path": str(target), "message_ar": f"حفظنا ملف التشخيص في: {target}"}
+    LAST_SAVED["dir"] = dest
+    return {"ok": True, "path": str(target), "name": target.name,
+            "message_ar": f"حفظنا ملف التشخيص ({target.name}) في مجلد التنزيلات."}

@@ -115,7 +115,9 @@ section > p{margin:var(--s1) 0 var(--s4)}
 .menu{position:absolute;bottom:calc(100% + 6px);inset-inline-end:0;z-index:4;min-width:13rem;display:grid;padding:var(--s1);
   background:var(--card);border:1px solid var(--line);border-radius:var(--r-m);box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .menu[hidden]{display:none}
-.menu button{text-align:start;border:0;background:none;padding:var(--s2) var(--s3);border-radius:var(--r-s)}
+.menu button{text-align:start;border:0;background:none;padding:var(--s2) var(--s3);border-radius:var(--r-s);min-height:44px}
+.menu button.off{color:var(--soft);cursor:not-allowed;display:grid;gap:0}
+.menu button.off small{font-size:.8rem}
 .menu button:hover,.menu button:focus-visible{background:var(--mist)}
 .menu .danger-item{color:var(--bad)}
 .result{margin:0;font-size:var(--t-small);padding:var(--s2) var(--s3);border-radius:var(--r-s)}
@@ -157,7 +159,7 @@ dialog::backdrop{background:var(--shade)}
 .dlg-actions{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:flex-start}
 
 /* toasts */
-.toasts{position:fixed;bottom:var(--s5);inset-inline-start:var(--s5);z-index:30;display:grid;gap:var(--s2);max-width:min(28rem,calc(100vw - 3rem))}
+.toasts{position:fixed;top:var(--s3);left:50%;transform:translateX(-50%);z-index:30;display:grid;gap:var(--s2);width:max-content;max-width:min(32rem,calc(100vw - 2rem))}
 .toast{display:flex;gap:var(--s2);align-items:flex-start;padding:var(--s3) var(--s4);border-radius:var(--r-m);background:var(--forest);color:var(--on-forest);
   box-shadow:0 8px 24px rgba(0,0,0,.25);animation:in .18s ease-out}
 .toast.bad{background:var(--bad);color:var(--card)}
@@ -182,3 +184,11 @@ dialog::backdrop{background:var(--shade)}
 .result.warn{background:var(--sun);color:var(--on-sun)}
 .dlg pre.diag{font-family:Consolas,"Cascadia Mono",monospace;font-size:.8rem;max-height:20rem}
 .dlg ol{margin:0;padding-inline-start:1.4rem;display:grid;gap:var(--s2)}
+
+.search .count{white-space:nowrap;padding-inline-end:var(--s2)}
+.why{margin:0;font-size:var(--t-small);color:var(--soft)}
+.withwhy{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.toast .toast-act{border:2px solid currentColor;border-radius:var(--r-s);padding:0 var(--s2);font-weight:700;white-space:nowrap}
+.avnote{display:grid;gap:var(--s2);background:var(--bad-bg);color:var(--ink);padding:var(--s2) var(--s3);border-radius:var(--r-s);font-size:var(--t-small)}
+.avnote p{margin:0}
+.avacts{display:flex;flex-wrap:wrap;gap:var(--s2)}

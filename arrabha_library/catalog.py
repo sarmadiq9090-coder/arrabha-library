@@ -158,7 +158,14 @@ def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list
     if data["version"] < 1:
         raise LibraryError(BROKEN_AR, "catalog", "bad version")
     games, skipped, seen = [], [], set()
+    top = data.get("report_url")                    # the catalog-wide default for entries without their own
+    if top is not None and not (isinstance(top, str) and net.allowed_url(top) and urlsplit(top).hostname == "github.com"
+                                and urlsplit(top).path.endswith("/issues/new") and not urlsplit(top).query):
+        log.warning("catalog report_url ignored: invalid")
+        top = None
     for i, g in enumerate(data["games"][:MAX_GAMES]):
+        if top and isinstance(g, dict) and "report_url" not in g:
+            g = dict(g, report_url=top)
         e, why = validate_entry(g, origin, base_dir)
         if e and e["id"] in seen:
             e, why = None, "duplicate id"

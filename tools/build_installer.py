@@ -14,6 +14,10 @@ r"""Build the Windows installer: ``python tools/build_installer.py`` -> ``dist\A
   translation removed with the verified removal; a running game is reported and the others continue); when a game
   could not be restored it says so and keeps the program's data (journals and backups in
   ``%LOCALAPPDATA%\ArrabhaLibrary``) so a reinstall can finish the job.
+* Antivirus-friendly by construction: the official signed python.org ``pythonw.exe`` runs plain ``.py`` files; no
+  PyInstaller, no UPX or other packer, no obfuscation. The installer carries full VERSIONINFO (FastKiwi,
+  «مكتبة عرّبها», version) and ``SHA256SUMS.txt`` is written next to it. The python.org executables keep their own
+  VERSIONINFO and are not re-stamped (that would break their Authenticode signature).
 ``--iss-only`` writes the stage-less ``.iss`` to the output folder (a check of the template; no Python, no Inno).
 """
 from __future__ import annotations
@@ -64,8 +68,14 @@ SolidCompression=yes
 WizardStyle=modern
 ShowLanguageDialog=auto
 VersionInfoVersion={numver}
-VersionInfoProductName=Arrabha Library
+VersionInfoCompany=FastKiwi
+VersionInfoCopyright=FastKiwi
+VersionInfoDescription=مكتبة عرّبها - مثبّت
+VersionInfoProductName=مكتبة عرّبها
+VersionInfoProductVersion={numver}
+VersionInfoTextVersion={ver}
 VersionInfoProductTextVersion={ver} ({sha10})
+VersionInfoOriginalFileName=ArrabhaLibrary-Setup-{ver}.exe
 CloseApplications=no
 TimeStampsInUTC=yes
 
@@ -206,6 +216,14 @@ def write_iss(out: Path, stage: Path, ver: str, sha: str) -> Path:
     return iss
 
 
+def write_sums(out: Path) -> Path:
+    """SHA256SUMS.txt next to the release files (every installer in ``out``), sha256sum format."""
+    lines = [f"{sha256(p)}  {p.name}" for p in sorted(out.glob("ArrabhaLibrary-Setup-*.exe"))]
+    f = out / "SHA256SUMS.txt"
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return f
+
+
 def build(out: Path, ref: str, fetch: bool, iss_only: bool) -> int:
     ver, sha = version_at(ref)
     work = REPO / "build" / "installer"
@@ -235,6 +253,7 @@ def build(out: Path, ref: str, fetch: bool, iss_only: bool) -> int:
     exe = out / f"ArrabhaLibrary-Setup-{ver}.exe"
     digest = sha256(exe)
     (out / (exe.name + ".sha256")).write_text(f"{digest}  {exe.name}\n", encoding="utf-8")
+    write_sums(out)
     print(json.dumps({"installer": str(exe), "sha256": digest, "version": ver, "commit": sha}))
     return 0
 

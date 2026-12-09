@@ -106,3 +106,5 @@ A network or cached catalog never accepts a local path.
 ```
 
 (The `appid`, `build_id`, `sha256` and `size` values above are placeholders.)
+
+Top-level `report_url` (optional, same rule as the entry field) is the default for entries without their own. A translation whose `removal.dirs` names a top-level folder (e.g. `BepInEx`, `dotnet`) is refused when that folder already exists in the game and the app has no journal and the translation is not installed by hand there (someone else's mods).

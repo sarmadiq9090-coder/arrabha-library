@@ -108,13 +108,15 @@ def main() -> int:
             return real(game)
         installer._obtain_zip = slow
     httpd = server.make_server(a.port)
-    print(f"demo: http://127.0.0.1:{a.port}/", flush=True)
+    print(f"demo: http://127.0.0.1:{a.port}/#t={server.TOKEN}", flush=True)
+    (Path(a.dir) / "demo-url.txt").write_text(f"http://127.0.0.1:{a.port}/#t={server.TOKEN}", encoding="utf-8")
     if a.start_install:
         def go():
             time.sleep(0.5)
             req = urllib.request.Request(f"http://127.0.0.1:{a.port}/api/install",
                                          data=json.dumps({"id": a.start_install}).encode(),
-                                         headers={"Content-Type": "application/json"}, method="POST")
+                                         headers={"Content-Type": "application/json", server.TOKEN_HEADER: server.TOKEN},
+                                         method="POST")
             urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req).read()
         threading.Thread(target=go, daemon=True).start()
     httpd.serve_forever()
