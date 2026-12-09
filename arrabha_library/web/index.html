@@ -24,12 +24,29 @@
   <div class="catinfo">
     <span id="catdate" class="small soft"></span>
     <button id="refresh" class="ghost" type="button">حدّث الفهرس</button>
+    <button id="whatsnew" class="ghost" type="button" hidden>ما الجديد <span id="whatsnew-n" class="pillcount"></span></button>
+    <button id="settings" class="ghost" type="button">الإعدادات</button>
   </div>
 </header>
 
 <div id="banners" class="banners"></div>
 
 <main id="main">
+  <div class="toolbar">
+    <label for="sort">رتّب حسب</label>
+    <select id="sort">
+      <option value="">ترتيب الفهرس</option>
+      <option value="newest">الأحدث</option>
+      <option value="downloads">الأكثر تنزيلاً</option>
+      <option value="az">الاسم (أ–ي)</option>
+    </select>
+    <label for="scope">نوع التعريب</label>
+    <select id="scope">
+      <option value="">الكل</option>
+      <option value="full">تعريب كامل</option>
+      <option value="menus">القوائم فقط</option>
+    </select>
+  </div>
   <section id="mine" aria-labelledby="mine-h" hidden>
     <div class="sechead">
       <h2 id="mine-h">ألعابك المتوافقة</h2>

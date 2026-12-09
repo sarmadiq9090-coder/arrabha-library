@@ -20,7 +20,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import jobs, net, steam
+from . import jobs, net, steam, stores
 from .common import LibraryError, home, is_reparse, path_form, safe_dst, sha256_file, write_json
 
 log = logging.getLogger("arrabha_library")
@@ -68,7 +68,8 @@ def backup_root(gid: str) -> Path:
 
 
 # ---------------------------------------------------------------- journals
-STATES = ("installing", "installed", "removing", "disabling", "disabled", "enabling")
+STATES_PLAY = ("playing_english",)          # disabled for one English session; re-enabled after the game exits
+STATES = ("installing", "installed", "removing", "disabling", "disabled", "enabling", "playing_english")
 
 
 def stash_root(gid: str) -> Path:
@@ -347,6 +348,9 @@ def locate(game: dict) -> dict | None:
         f = steam.find_game(game["appid"])
         if f:
             return {"dir": Path(f["dir"]), "buildid": f["buildid"], "source": "steam"}
+    f = stores.find(game)
+    if f:
+        return {"dir": f["dir"], "buildid": "", "source": f["source"]}
     c = chosen_paths().get(game["id"])
     if c and Path(c).is_dir() and not is_reparse(Path(c)) and detect_ok(game, Path(c)):
         return {"dir": Path(c), "buildid": "", "source": "manual"}
@@ -399,7 +403,17 @@ def other_mods(game: dict, loc: dict | None) -> list[str]:
                     out.append(d)
             except LibraryError:
                 pass
+    for name in LOADERS:                        # other mod loaders / proxy dlls / doorstop: not ours (no journal)
+        try:
+            if name not in out and (root / name).exists():
+                out.append(name)
+        except OSError:
+            pass
     return out
+
+
+LOADERS = ("BepInEx", "MelonLoader", "winhttp.dll", "version.dll", "dinput8.dll", "doorstop_config.ini",
+           ".doorstop_version")
 
 
 def previous_version(gid: str, current: str) -> dict | None:
@@ -431,8 +445,8 @@ def status(game: dict) -> dict:
         if loc["source"] == "manual":
             base["build_note_ar"] = NO_BUILD_AR
     if j is not None:
-        if j["state"] == "disabled":
-            return {**base, "state": "disabled", "installed_version": j.get("version", "")}
+        if j["state"] in ("disabled", "playing_english"):
+            return {**base, "state": j["state"], "installed_version": j.get("version", "")}
         if j["state"] != "installed":
             return {**base, "state": "unfinished"}
         out = {**base, "state": "installed", "installed_version": j.get("version", ""), "kind": j.get("kind", "")}
@@ -765,7 +779,7 @@ def _remove(gid: str) -> dict:
         j = load_journal(gid)
         if j is None:
             raise LibraryError("التعريب غير مثبّت بواسطة هذا البرنامج.", "not_installed")
-        if j["state"] not in ("installed", "disabled", "removing"):
+        if j["state"] not in ("installed", "disabled", "removing", "playing_english"):
             raise LibraryError("عملية سابقة لم تكتمل لهذه اللعبة. أغلق البرنامج وافتحه من جديد ليكملها.", "unfinished")
         game_dir = Path(j["game_dir"])
         if not game_dir.is_dir():
@@ -792,6 +806,15 @@ def recover_all() -> list[dict]:
         good, _bad = scan_journals()
         for gid, j in good.items():
             if j["state"] in ("installed", "disabled"):
+                continue
+            if j["state"] == "playing_english":                    # the app was closed during the English session
+                if Path(j["game_dir"]).is_dir() and not steam.game_running(Path(j["game_dir"])):
+                    try:
+                        res = _reenable(j)
+                    except (OSError, LibraryError) as e:
+                        res = {"ok": False, "message_ar": getattr(e, "ar", "تعذّر إعادة تفعيل التعريب.")}
+                    res["id"] = gid
+                    out.append(res)
                 continue
             if not Path(j["game_dir"]).is_dir():                  # drive unplugged / game moved: keep the journal
                 log.warning("unfinished %s of %s: game folder not found, kept for later", j["state"], gid)
@@ -1294,11 +1317,76 @@ def disable(gid: str) -> dict:
         return _disable_steps(j)
 
 
+def play_english(game: dict, launch) -> dict:
+    """«العب بالإنجليزية هذه المرة»: disable (Steam may stay open: only the game must be closed), mark the journal
+    playing_english, launch the game with ``launch(appid)``. The caller then runs :func:`wait_and_reenable`; if the
+    app is closed meanwhile, recover_all re-enables at the next start."""
+    with LOCK:
+        _refuse_if_blocked()
+        j = _need_state(load_journal(game["id"]))
+        game_dir = Path(j["game_dir"])
+        if not game_dir.is_dir():
+            raise LibraryError("لم نجد مجلد اللعبة. هل أزلت اللعبة من Steam؟", "no_game")
+        if j.get("source", "steam") != "steam" or not str(game.get("appid", "")).isdigit():
+            raise LibraryError("هذا متاح لألعاب Steam فقط.", "no_play")
+        steam.refuse_if_running(game_dir, False)
+        bad = preflight_backups(j)
+        if bad:
+            raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً.".format(
+                files=_files(bad[:10])), "backup_bad", ",".join(bad))
+        j["state"] = "disabling"
+        _save(j)
+        r = _disable_steps(j)
+        if not r["ok"]:
+            return r
+        j = load_journal(game["id"])
+        j["state"] = "playing_english"
+        _save(j)
+    launch(game["appid"])
+    return {"ok": True, "message_ar": "شغّلنا اللعبة بالإنجليزية. سنعيد تفعيل التعريب تلقائياً بعد أن تغلقها."}
+
+
+def _reenable(j: dict) -> dict:
+    j["state"] = "enabling"
+    _save(j)
+    r = _enable_steps(j)
+    if r["ok"]:
+        r["message_ar"] = "أعدنا تفعيل التعريب بعد جلسة اللعب بالإنجليزية. " + r["message_ar"]
+    return r
+
+
+def wait_and_reenable(gid: str, appear_s: float = 180, poll_s: float = 3, stop=None) -> dict | None:
+    """Wait for the game to start (up to ``appear_s``), then to exit; then re-enable. None if nothing to do."""
+    j = load_journal(gid)
+    if not j or j["state"] != "playing_english":
+        return None
+    game_dir = Path(j["game_dir"])
+    waited = 0.0
+    while waited < appear_s and not steam.game_running(game_dir):
+        if stop is not None and stop.is_set():
+            return None
+        _sleep(poll_s)
+        waited += poll_s
+    while steam.game_running(game_dir):
+        if stop is not None and stop.is_set():
+            return None
+        _sleep(poll_s)
+    with LOCK:
+        j = load_journal(gid)
+        if not j or j["state"] != "playing_english":
+            return None
+        return _reenable(j)
+
+
 def enable(gid: str) -> dict:
     """«فعّل»: back from the stash, every file checked; no download."""
     with LOCK:
         _refuse_if_blocked()
-        j = _need_state(load_journal(gid), "disabled")
+        j = load_journal(gid)
+        if j is not None and j.get("state") == "playing_english":
+            steam.refuse_if_running(Path(j["game_dir"]), False)
+            return _reenable(j)
+        j = _need_state(j, "disabled")
         game_dir = Path(j["game_dir"])
         if not game_dir.is_dir():
             raise LibraryError("لم نجد مجلد اللعبة. هل أزلت اللعبة من Steam؟", "no_game")

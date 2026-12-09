@@ -20,7 +20,12 @@ const TOKEN = (() => {
 })();
 const DEEP = new URLSearchParams(location.hash.slice(1));     // screenshots / deep links: #t=..&confirm-remove=<id>
 if (location.hash) history.replaceState(null, "", location.pathname);
+addEventListener("hashchange", () => {          // the same tab given a new run's URL: take its token, start over
+  const t = new URLSearchParams(location.hash.slice(1)).get("t");
+  if (t) { sessionStorage.setItem("arrabha-token", t); location.replace(location.pathname); }
+});
 let S = null;               // the last /api/state
+let guideShown = false;
 let busyId = null;          // the game whose job runs ("" for an all-games job)
 let qTimer = null;
 
@@ -124,6 +129,7 @@ async function load(opts = {}) {
   if (resume) { busyId = s.job.game || ""; lastJob = s.job; }
   const fk = document.activeElement && document.activeElement !== document.body && !$("dlg").open ? focusKey(document.activeElement) : null;
   render();
+  if (!guideShown && s.settings && !s.settings.guide_done && !opts.quiet && !DEEP.get("confirm-remove")) { guideShown = true; guide(); }
   if (fk && !document.activeElement.isConnected || fk && document.activeElement === document.body) restoreFocus(fk);
   if (resume) poll(s.job.id, s.games.find((g) => g.id === s.job.game) || null);
   if (s.catalog.stale && !opts.refresh) load({refresh: true});      // first paint from the cache, then the network
@@ -144,7 +150,11 @@ function banners(list) {
 
 function render() {
   const s = S;
+  applySettings(s.settings);
   $("ver").textContent = s.version;
+  const wn = (s.whats_new || []).length;
+  $("whatsnew").hidden = !wn;
+  $("whatsnew-n").textContent = wn ? String(wn) : "";
   $("request").href = safeHttps(s.request_url) || "https://fastkiwi.app/";
   const c = s.catalog;
   $("catdate").textContent = c.updated ? "آخر تحديث للفهرس: " + c.updated : "";
@@ -162,10 +172,20 @@ function render() {
   for (const r of s.recovered || []) {
     bs.push({cls: r.ok ? "" : "bad", text: r.ok ? "كانت عملية سابقة قد انقطعت، فأكملناها وأرجعنا اللعبة إلى حالة سليمة. " + (r.message_ar || "") : (r.message_ar || "عملية سابقة لم تكتمل.")});
   }
+  if ((s.news || []).length) {
+    const ups = s.news.filter((x) => x.kind === "update").map((x) => x.name_ar);
+    const fresh = s.news.filter((x) => x.kind !== "update").map((x) => x.name_ar);
+    const parts = [];
+    if (ups.length) parts.push("تحديث لتعريب: " + ups.join("، "));
+    if (fresh.length) parts.push("تعريب جديد للعبة عندك: " + fresh.join("، "));
+    bs.push({cls: "news", text: parts.join(". ") + ".",
+      button: el("button", {type: "button", class: "ghost", text: "حسناً", onclick: () => api("/api/news-dismiss", {}).then(() => load({quiet: true}))})});
+  }
   banners(bs);
 
-  const mine = s.games.filter((g) => g.mine);
-  const rest = s.games.filter((g) => !g.mine);
+  const view = sortFilter(s.games);
+  const mine = view.filter((g) => g.mine);
+  const rest = view.filter((g) => !g.mine);
   $("mine").hidden = mine.length === 0;
   $("mine-grid").replaceChildren(...mine.map((g) => card(g, "m")));
   $("all-grid").replaceChildren(...rest.map((g) => card(g, "a")));
@@ -182,7 +202,7 @@ function render() {
   const empty = $("empty");
   empty.hidden = s.games.length > 0;
   if (!s.games.length) {
-    const link = el("a", {href: $("request").href, text: "اطلب تعريبها", onclick: openRequest});
+    const link = el("a", {href: "#", text: "اطلب تعريبها", onclick: (e) => { e.preventDefault(); requestGame(s.query); }});
     empty.replaceChildren(...(s.query
       ? [el("h3", {text: "لا توجد نتائج لـ «" + s.query + "»"}),
          el("p", {}, document.createTextNode("جرّب الاسم الإنجليزي أو جزءاً من الاسم. إن لم تكن اللعبة في الفهرس بعد، "), link, document.createTextNode("."))]
@@ -190,6 +210,137 @@ function render() {
          el("p", {text: c.error_ar ? "تحقق من اتصالك بالإنترنت ثم اضغط «حدّث الفهرس»." : "عد لاحقاً، أو اطلب تعريب لعبتك."})]));
   }
   if (busyId !== null) pollRender();
+}
+
+/* ---------------------------------------------------------------- sort, filter, settings */
+function sortFilter(games) {
+  const scope = $("scope").value, by = $("sort").value;
+  const list = games.filter((g) => !scope || g.scope === scope);
+  const when = (g) => g.added || g.date || "";
+  if (by === "newest") list.sort((a, b) => when(b).localeCompare(when(a)));
+  else if (by === "downloads") list.sort((a, b) => (b.downloads || 0) - (a.downloads || 0));
+  else if (by === "az") list.sort((a, b) => a.name_ar.localeCompare(b.name_ar, "ar"));
+  return list;
+}
+$("sort").addEventListener("change", () => { if (S) render(); });
+$("scope").addEventListener("change", () => { if (S) render(); });
+
+function applySettings(st) {
+  if (!st) return;
+  const r = document.documentElement;
+  if (st.theme === "auto") delete r.dataset.theme; else r.dataset.theme = st.theme;
+  r.dataset.font = String(st.font);
+}
+
+async function saveSetting(body) {
+  const r = await api("/api/settings", body);
+  if (r.settings) { S.settings = r.settings; applySettings(r.settings); }
+  else okOrToast(r);
+  return r;
+}
+
+function radioGroup(name, legend, options, value, onPick) {
+  const fs = el("fieldset", {class: "radios"}, el("legend", {text: legend}));
+  for (const [v, label] of options) {
+    const id = "set-" + name + "-" + v;
+    const inp = el("input", {type: "radio", name, id, value: String(v)});
+    inp.checked = String(value) === String(v);
+    inp.addEventListener("change", () => onPick(v));
+    fs.append(el("label", {for: id}, inp, el("span", {text: label})));
+  }
+  return fs;
+}
+
+async function settingsDialog() {
+  const st = S.settings;
+  const folderText = el("p", {class: "small", text: st.download_dir || "مجلد التنزيلات (الافتراضي)"});
+  const folderRow = el("div", {class: "setrow"}, folderText,
+    el("button", {type: "button", class: "ghost", text: "اختر مجلداً", onclick: async () => {
+      const r = await api("/api/settings-folder", {});
+      if (r.settings) { S.settings = r.settings; folderText.textContent = r.settings.download_dir; } else okOrToast(r);
+    }}),
+    el("button", {type: "button", class: "ghost", text: "الافتراضي", onclick: async () => {
+      const r = await saveSetting({download_dir: ""}); if (r.settings) folderText.textContent = "مجلد التنزيلات (الافتراضي)";
+    }}));
+  const auto = el("input", {type: "checkbox", id: "set-auto"});
+  auto.checked = !!st.autostart;
+  auto.addEventListener("change", async () => { const r = await saveSetting({autostart: auto.checked}); if (!r.settings) auto.checked = !auto.checked; });
+  await dialog("الإعدادات", [
+    radioGroup("theme", "المظهر", [["auto", "تلقائي (مثل ويندوز)"], ["light", "فاتح"], ["dark", "داكن"]], st.theme, (v) => saveSetting({theme: v})),
+    radioGroup("font", "حجم الخط", [[0, "عادي"], [1, "أكبر"], [2, "كبير جداً"]], st.font, (v) => saveSetting({font: v})),
+    el("fieldset", {class: "radios"}, el("legend", {text: "مجلد الملفات المنزّلة"}), folderRow),
+    el("fieldset", {class: "radios"}, el("legend", {text: "التشغيل مع ويندوز"}),
+      el("label", {for: "set-auto"}, auto, el("span", {text: "افحص التعريبات الجديدة مرة في اليوم عند تشغيل الحاسوب"})),
+      el("p", {class: "small soft", text: "يعمل في الخلفية لحظات ثم يُغلق، ويُظهر تنبيهاً واحداً إن وجد تحديثاً لتعريباتك أو تعريباً جديداً لإحدى ألعابك. لا يغيّر شيئاً في ألعابك."}))],
+    [{text: "تمّ", value: true, cls: "primary"}]);
+}
+$("settings").addEventListener("click", settingsDialog);
+
+const GUIDE = [
+  ["ما «مكتبة عرّبها»؟", "مكان واحد تجد فيه تعريبات ألعابك الجاهزة. نبحث في حاسوبك عن ألعابك ونعرض ما له تعريب منها أولاً."],
+  ["كيف أثبّت تعريباً؟", "اضغط «ثبّت التعريب» على بطاقة اللعبة. نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير، وتستطيع الإزالة أو التعطيل متى شئت."],
+  ["إن نبّهك برنامج الحماية", "بعض التعريبات تستعمل أدوات معروفة (BepInEx/XUnity) قد يشتبه بها برنامج الحماية خطأً. لا تُطفئ الحماية أبداً؛ سنخبرك باسم الملف وكيف تسترجعه من سجل الحماية في Windows Security."],
+];
+async function guide() {
+  for (let i = 0; i < GUIDE.length; i++) {
+    const last = i === GUIDE.length - 1;
+    const v = await dialog(GUIDE[i][0], [el("p", {text: GUIDE[i][1]}), el("p", {class: "small soft", text: (i + 1) + " من " + GUIDE.length})],
+      [{text: "تخطَّ", value: "skip"}, {text: last ? "ابدأ" : "التالي", value: "next", cls: "primary"}]);
+    if (v !== "next") break;
+  }
+  saveSetting({guide_done: true});
+}
+
+function whatsNewDialog() {
+  const ul = el("ul", {class: "wn"});
+  for (const x of S.whats_new || []) {
+    ul.append(el("li", {}, el("span", {class: "badge " + (x.kind === "new" ? "compat-ok" : ""), text: x.kind === "new" ? "جديد" : "تحديث"}),
+      el("span", {text: " " + x.name_ar + " "}), el("bdi", {dir: "ltr", class: "soft", text: x.version}),
+      x.added ? el("span", {class: "small soft", text: " · أُضيف " + x.added}) : null));
+  }
+  dialog("ما الجديد منذ آخر مرة", [ul], [{text: "حسناً", value: true, cls: "primary"}]);
+}
+$("whatsnew").addEventListener("click", whatsNewDialog);
+
+/* ---------------------------------------------------------------- before / after gallery */
+function shotSrc(g, n, side) { return "/api/shot/" + encodeURIComponent(g.id) + "/" + n + "/" + side + "?t=" + encodeURIComponent(TOKEN); }
+function gallery(g) {
+  const track = el("div", {class: "gtrack", tabindex: "0", role: "group", "aria-label": "صور قبل التعريب وبعده، استعمل الأسهم للتنقل"});
+  g.shots.forEach((x, n) => {
+    const fig = (side, label) => el("figure", {}, el("img", {src: shotSrc(g, n, side), alt: label + " — " + g.name_ar, decoding: "async"}), el("figcaption", {text: label}));
+    track.append(el("div", {class: "gslide", "aria-label": (n + 1) + " من " + g.shots.length},
+      el("div", {class: "gpair"}, fig("before", "قبل"), fig("after", "بعد")),
+      x.caption_ar ? el("p", {class: "small", text: x.caption_ar}) : null));
+  });
+  const go = (d) => track.scrollBy({left: (document.dir === "rtl" ? -d : d) * track.clientWidth, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
+  track.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { e.preventDefault(); go(-1 * (document.dir === "rtl" ? -1 : 1)); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); go(document.dir === "rtl" ? -1 : 1); }
+  });
+  const nav = el("div", {class: "gnav"},
+    el("button", {type: "button", class: "ghost", text: "→ السابقة", onclick: () => go(-1)}),
+    el("button", {type: "button", class: "ghost", text: "التالية ←", onclick: () => go(1)}));
+  dialog("قبل التعريب وبعده: «" + g.name_ar + "»", [track, g.shots.length > 1 ? nav : null].filter(Boolean),
+    [{text: "إغلاق", value: true, cls: "primary"}]);
+  document.querySelector("#dlg").classList.add("wide");
+  $("dlg").addEventListener("close", () => $("dlg").classList.remove("wide"), {once: true});
+}
+
+/* ---------------------------------------------------------------- request a translation */
+async function requestGame(prefill) {
+  const inp = el("input", {type: "text", id: "req-name", maxlength: "120", value: prefill || "", autocomplete: "off"});
+  const v = await dialog("اطلب تعريب لعبة", [
+    el("p", {text: "اكتب اسم اللعبة التي تريد تعريبها. نجمع الطلبات ونعرّب الأكثر طلباً أولاً."}),
+    el("label", {for: "req-name", text: "اسم اللعبة"}), inp,
+    el("p", {class: "small soft", text: "إن كان لديك حساب GitHub فاضغط «افتح الطلب على GitHub» وستجد الطلب مكتوباً جاهزاً. وإن لم يكن لديك فانسخ نص الطلب وأرسله لنا من صفحة الموقع."})],
+    [{text: "إلغاء", value: null}, {text: "انسخ نص الطلب", value: "copy"}, {text: "افتح الطلب على GitHub", value: "open", cls: "primary"}]);
+  if (!v) return;
+  const name = inp.value.trim();
+  if (name.length < 2) { toast("اكتب اسم اللعبة أولاً.", true); return; }
+  if (v === "open") { okOrToast(await api("/api/request-game", {name, open: true})); return; }
+  const text = "طلب تعريب: " + name + "\nالمتجر (Steam / GOG / Epic): \nرابط صفحة اللعبة: ";
+  try { await navigator.clipboard.writeText(text); toast("نسخنا نص الطلب. الصقه وأرسله لنا."); }
+  catch (e) { toast("تعذّر النسخ تلقائياً.", true); }
 }
 
 /* ---------------------------------------------------------------- one card */
@@ -204,6 +355,7 @@ const PILL = {
   unfinished: ["bad", "bad", "عملية لم تكتمل"],
   disabled: ["idle", "idle", "التعريب معطَّل"],
   hand_installed: ["warn", "warn", "مثبّت يدوياً"],
+  playing_english: ["idle", "idle", "تُلعب بالإنجليزية الآن"],
   other_mods: ["warn", "warn", "تعديلات أخرى في اللعبة"],
 };
 
@@ -238,13 +390,26 @@ function card(g, grid) {
   if (st.compat_ar) badges.append(el("span", {class: "badge compat-" + st.compat}, icon(st.compat === "ok" ? "ok" : "warn"), el("span", {text: st.compat_ar})));
   if (badges.childNodes.length) body.append(badges);
   if (g.note_ar) body.append(el("p", {class: "note", text: g.note_ar}));
+  const cr = [];                                    // each part isolated: dates and numbers never reorder
+  if (g.translator) cr.push(el("bdi", {text: "عرّبها: " + g.translator}));
+  if (g.date) cr.push(el("bdi", {dir: "ltr", text: g.date}));
+  if (typeof g.lines === "number") cr.push(el("span", {}, el("bdi", {dir: "ltr", text: g.lines.toLocaleString("en")}), document.createTextNode(" سطراً")));
+  if (typeof g.reviewed_pct === "number") cr.push(el("span", {}, document.createTextNode("رُوجع "), el("bdi", {dir: "ltr", text: Math.round(g.reviewed_pct) + "%"})));
+  if (g.scope) cr.push(el("span", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
+  if (cr.length) {
+    const p = el("p", {class: "credits small soft"});
+    cr.forEach((x, i) => { if (i) p.append(document.createTextNode(" · ")); p.append(x); });
+    body.append(p);
+  }
+  if ((g.shots || []).length) body.append(el("button", {type: "button", class: "linkish", "data-act": "gallery",
+    text: "صور قبل التعريب وبعده (" + g.shots.length + ")", onclick: () => gallery(g)}));
   if (g.toggle_hint) body.append(el("p", {class: "hint"}, document.createTextNode("اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية")));
   if ((g.known_issues_ar || []).length) {
     const ul = el("ul");
     for (const k of g.known_issues_ar) ul.append(el("li", {text: k}));
     body.append(el("details", {class: "issues"}, el("summary", {text: "مشاكل معروفة (" + g.known_issues_ar.length + ")"}), ul));
   }
-  if (st.message_ar) body.append(el("p", {class: "result " + (st.state === "hand_installed" ? "warn" : "bad"), text: st.message_ar}));
+  if (st.message_ar) body.append(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) ? "warn" : "bad"), text: st.message_ar}));
   if (st.check_ar) body.append(el("p", {class: "result bad", text: st.check_ar}));
   const nt = NOTICE[g.id];
   if (nt) {
@@ -325,6 +490,7 @@ function actionsFor(g, st, confirmed) {
       else primary = st.can_play ? play : verify;
       if (primary !== verify) more.push(verify);
       if (st.can_play && primary !== play) more.push(play);
+      if (st.can_play) more.push({text: "العب بالإنجليزية هذه المرة", act: "english", run: () => playEnglish(g)});
       more.push(disable);
       more.push(st.previous_version
         ? {text: "ارجع للنسخة السابقة (" + st.previous_version + ")", act: "rollback", run: () => rollbackVersion(g, st)}
@@ -333,6 +499,10 @@ function actionsFor(g, st, confirmed) {
       break;
     case "disabled":
       primary = enable; more.push(page, remove);
+      break;
+    case "playing_english":
+      primary = {text: "فعّل التعريب الآن", act: "enable", run: () => runJob("/api/enable", g)};
+      more.push(page);
       break;
     case "hand_installed":
       primary = {text: "تبنَّ التعريب", run: () => adoptOne(g)};
@@ -487,6 +657,17 @@ async function removeOne(g) {
   if (ok) runJob("/api/remove", g);
 }
 
+async function playEnglish(g) {
+  const ok = await dialog("العب بالإنجليزية هذه المرة", [
+    el("p", {text: "سنعطّل التعريب ونشغّل «" + g.name_ar + "» من Steam بلغتها الأصلية. حين تغلق اللعبة نعيد تفعيل التعريب تلقائياً."}),
+    el("p", {class: "small soft", text: "إن أغلقت المكتبة قبل ذلك، نعيد التفعيل عند فتحها في المرة القادمة."})],
+    [{text: "إلغاء", value: false}, {text: "شغّل بالإنجليزية", value: true, cls: "primary"}]);
+  if (!ok) return;
+  const r = await api("/api/play-english", {id: g.id});
+  toast(r.message_ar || (r.ok ? "تمّ." : "تعذّر."), !r.ok);
+  load({quiet: true});
+}
+
 async function rollbackVersion(g, st) {
   const ok = await confirmDanger("الرجوع إلى نسخة التعريب " + st.previous_version, [
     "سنزيل نسخة التعريب الحالية (" + (st.installed_version || "") + ") ونثبّت النسخة السابقة المحفوظة على جهازك، دون تنزيل.",
@@ -602,8 +783,7 @@ $("restoreall").addEventListener("click", async () => {
   const r = await runJob("/api/restore-all", null, {});
   if (r && r.results) dialog(r.ok ? "أُزيلت كل التعريبات" : "لم تُزل كل التعريبات", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
 });
-function openRequest(e) { e.preventDefault(); api("/api/open-page", {url: S ? S.request_url : ""}); }
-$("request").addEventListener("click", openRequest);
+$("request").addEventListener("click", (e) => { e.preventDefault(); requestGame(""); });
 $("refresh").addEventListener("click", () => load({refresh: true}));
 $("diag").addEventListener("click", diagnosticsFlow);
 $("quit").addEventListener("click", async () => {

@@ -65,8 +65,20 @@ def _dir() -> Path:
 
 def get(game: dict, now: float | None = None) -> tuple[bytes, str] | None:
     """(bytes, content type) or None (the page then shows the styled title block)."""
+    return _cached(game["id"], candidates(game), now)
+
+
+def get_shot(game: dict, n: int, side: str, now: float | None = None) -> tuple[bytes, str] | None:
+    """One before/after picture of the gallery, same rules and cache as the covers."""
+    shots = game.get("shots") or []
+    if side not in ("before", "after") or not 0 <= n < len(shots):
+        return None
+    url = shots[n][side]
+    return _cached(f"{game['id']}--{n}-{side}", [url] if net.allowed_url(url, HOSTS) else [], now)
+
+
+def _cached(gid: str, urls: list[str], now: float | None) -> tuple[bytes, str] | None:
     now = time.time() if now is None else now
-    gid = game["id"]
     meta_p = _dir() / f"{gid}.json"
     with _LOCK:
         try:
@@ -81,7 +93,7 @@ def get(game: dict, now: float | None = None) -> tuple[bytes, str] | None:
         except (OSError, ValueError, KeyError, TypeError):
             pass
     got = None
-    for url in candidates(game):
+    for url in urls:
         try:
             got = fetch_image(url)
             break

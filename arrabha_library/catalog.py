@@ -44,6 +44,46 @@ def _str(v, n=300) -> bool:
     return isinstance(v, str) and 0 < len(v.strip()) <= n
 
 
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_EPIC = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def _optional_fields(g: dict, store: str) -> tuple[dict, str]:
+    """scope, added, translator, date, lines, reviewed_pct, epic_app, gog_id."""
+    out = {}
+    scope = g.get("scope", "")
+    if scope not in ("", "full", "menus"):
+        return {}, "scope must be full or menus"
+    out["scope"] = scope
+    for k in ("added", "date"):
+        v = g.get(k, "")
+        if v and not (isinstance(v, str) and _DATE.match(v)):
+            return {}, f"{k} must be YYYY-MM-DD"
+        out[k] = v or ""
+    tr = g.get("translator", "")
+    if not isinstance(tr, str) or len(tr) > 80:
+        return {}, "bad translator"
+    out["translator"] = tr.strip()
+    lines = g.get("lines")
+    if lines is not None and (not isinstance(lines, int) or isinstance(lines, bool) or not 0 <= lines <= 10_000_000):
+        return {}, "bad lines"
+    out["lines"] = lines
+    pct = g.get("reviewed_pct")
+    if pct is not None and (not isinstance(pct, (int, float)) or isinstance(pct, bool) or not 0 <= pct <= 100):
+        return {}, "bad reviewed_pct"
+    out["reviewed_pct"] = pct
+    ep = g.get("epic_app", "")
+    if ep and not (isinstance(ep, str) and _EPIC.match(ep)):
+        return {}, "bad epic_app"
+    gog = str(g.get("gog_id", "") or "")
+    if gog and not (_DIGITS.match(gog) and len(gog) <= 20):
+        return {}, "bad gog_id"
+    if store == "epic" and not ep:
+        pass                                # an Epic entry without epic_app: found only through a chosen folder
+    out["epic_app"], out["gog_id"] = ep or "", gog
+    return out, ""
+
+
 def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, str]:
     """(clean entry, '') or (None, English reason)."""
     if not isinstance(g, dict):
@@ -83,9 +123,14 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
            "detect": [x.replace("\\", "/") for x in detect]}
     shots = g.get("shots", [])
     if not isinstance(shots, list) or len(shots) > 10 or any(
-            not isinstance(s, dict) or not all(net.allowed_url(s.get(k)) for k in ("before", "after")) for s in shots):
-        return None, "bad shots (https images on allowed hosts only)"
-    out["shots"] = [{"before": s["before"], "after": s["after"]} for s in shots]
+            not isinstance(s, dict) or not all(net.allowed_url(s.get(k)) for k in ("before", "after"))
+            or not isinstance(s.get("caption_ar", ""), str) or len(s.get("caption_ar", "")) > 200 for s in shots):
+        return None, "bad shots (https images on allowed hosts only, caption_ar ≤ 200)"
+    out["shots"] = [{"before": s["before"], "after": s["after"], "caption_ar": s.get("caption_ar", "")} for s in shots]
+    extra, why = _optional_fields(g, store)
+    if why:
+        return None, why
+    out.update(extra)
     cover = g.get("cover")
     if cover is not None and not net.allowed_url(cover):
         return None, "cover must be https on an allowed host"
@@ -149,6 +194,23 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
     return out, ""
 
 
+def _top_report(data, default: str | None = DEFAULT_REPORT_URL) -> str | None:
+    top = data.get("report_url") if isinstance(data, dict) else None
+    if top is not None and not (isinstance(top, str) and net.allowed_url(top) and urlsplit(top).hostname == "github.com"
+                                and urlsplit(top).path.endswith("/issues/new") and not urlsplit(top).query):
+        log.warning("catalog report_url ignored: invalid")
+        top = None
+    return top or default
+
+
+def request_url(name: str, base: str | None = None) -> str:
+    """«اطلب تعريب لعبة»: a prefilled GitHub issue with the game-request label on the site repo."""
+    title = f"طلب تعريب: {name.strip()[:120]}"
+    body = "\n".join([f"اسم اللعبة: {name.strip()[:120]}", "المتجر (Steam / GOG / Epic): ", "رابط صفحة اللعبة: ",
+                      "لماذا تريد تعريبها (اختياري): ", "", "(أُرسل من «مكتبة عرّبها»)"])
+    return f"{base or DEFAULT_REPORT_URL}?title={quote(title, safe='')}&labels=game-request&body={quote(body, safe='')}"
+
+
 def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
     """(valid games, skipped [{index, id, reason}]). Raises :class:`LibraryError` for a whole-catalog problem."""
     if not isinstance(data, dict) or not isinstance(data.get("version"), int) or not isinstance(data.get("games"), list):
@@ -158,11 +220,7 @@ def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list
     if data["version"] < 1:
         raise LibraryError(BROKEN_AR, "catalog", "bad version")
     games, skipped, seen = [], [], set()
-    top = data.get("report_url")                    # the catalog-wide default for entries without their own
-    if top is not None and not (isinstance(top, str) and net.allowed_url(top) and urlsplit(top).hostname == "github.com"
-                                and urlsplit(top).path.endswith("/issues/new") and not urlsplit(top).query):
-        log.warning("catalog report_url ignored: invalid")
-        top = None
+    top = _top_report(data, None)                   # the catalog-wide default for entries without their own
     for i, g in enumerate(data["games"][:MAX_GAMES]):
         if top and isinstance(g, dict) and "report_url" not in g:
             g = dict(g, report_url=top)
@@ -226,7 +284,8 @@ def _load(src: str) -> dict:
             games, skipped = parse(data, "url")
             now = time.strftime("%Y-%m-%d %H:%M")
             write_json(cache_path(), {"fetched_at": now, "url": src, "data": data})
-            res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION))
+            res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION),
+                       report_base=_top_report(data))
             return res
         except LibraryError as e:
             log.warning("catalog fetch failed: %s", e)

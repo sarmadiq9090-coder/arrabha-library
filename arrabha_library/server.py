@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import VERSION, catalog, counts, covers, diagnostics, installer, jobs
+from . import VERSION, catalog, counts, covers, diagnostics, installer, jobs, news, settings
 from .common import LibraryError
 
 log = logging.getLogger("arrabha_library")
@@ -36,6 +36,7 @@ class State:
         self.status: dict[str, dict] = {}
         self.counts: dict[str, int] = {}
         self.recovered: list[dict] = []
+        self.whats_new: list[dict] | None = None      # computed once per run, against the last open
 
     def catalog(self, refresh: bool = False) -> dict:
         with self.lock:
@@ -144,7 +145,8 @@ def _card(g: dict) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
-                                 "removal")}
+                                 "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct")}
+    out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
     out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
@@ -157,6 +159,8 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
     if refresh:
         STATE.invalidate()
     cat = STATE.catalog(refresh)
+    if STATE.whats_new is None and cat["games"] and not cat.get("stale"):
+        STATE.whats_new = news.open_app(cat["games"])
     games = [g for g in cat["games"] if catalog.matches(g, q)]
     bad = installer.corrupt_journals()
     j = jobs.busy()
@@ -166,6 +170,9 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "blocked_ar": installer.CORRUPT_AR.format(files="، ".join(bad)) if bad else "",
             "recovered": STATE.recovered,
             "request_url": catalog.REQUEST_URL,
+            "settings": settings.public(),
+            "whats_new": STATE.whats_new or [],
+            "news": news.pending(),
             "job": j.view() if j else None,
             "games": [_card(g) for g in games]}
 
@@ -177,6 +184,17 @@ def _job(kind: str, gid: str, fn) -> dict:
         finally:
             STATE.invalidate()
     return {"job": jobs.start(kind, gid, run).view()}
+
+
+def _reenable_later(gid: str) -> None:
+    try:
+        r = installer.wait_and_reenable(gid, stop=QUIT)
+        if r is not None:
+            log.info("play in English: re-enabled %s: %s", gid, r.get("ok"))
+    except Exception:  # noqa: BLE001 - recover_all re-enables at the next start
+        log.exception("play in English: re-enable of %s failed", gid)
+    finally:
+        STATE.invalidate()
 
 
 def api_post(path: str, body: dict) -> dict:
@@ -208,6 +226,7 @@ def api_post(path: str, body: dict) -> dict:
             folder = pick_folder("اختر المجلد الذي يُحفظ فيه ملف التعريب")
             if not folder:
                 return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
+        folder = folder or settings.load()["download_dir"] or None
         return _job("download", gid, lambda: installer.download_only(g, folder))
     if path in ("/api/choose-folder", "/api/set-folder"):
         g = STATE.game(gid)
@@ -244,7 +263,8 @@ def api_post(path: str, body: dict) -> dict:
     if path == "/api/diagnostics":
         return diagnostics.preview({g["id"]: g["name_ar"] for g in STATE.catalog()["games"]})
     if path == "/api/diagnostics-save":
-        return diagnostics.save(str(body.get("token", "")))
+        d = settings.load()["download_dir"]
+        return diagnostics.save(str(body.get("token", "")), Path(d) if d else None)
     if path == "/api/open-security":                     # Windows Security → protection history (never «turn off»)
         open_external("windowsdefender://threat/")
         return {"ok": True}
@@ -254,6 +274,31 @@ def api_post(path: str, body: dict) -> dict:
             raise LibraryError("لم نحفظ ملف تشخيص بعد.", "no_file")
         open_external(str(d))
         return {"ok": True}
+    if path == "/api/settings":
+        return {"ok": True, "settings": settings.set_user(body)}
+    if path == "/api/settings-folder":
+        folder = pick_folder("اختر المجلد الذي تُحفظ فيه الملفات المنزّلة")
+        if not folder:
+            return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
+        return {"ok": True, "settings": settings.set_user({"download_dir": folder})}
+    if path == "/api/news-dismiss":
+        news.dismiss()
+        return {"ok": True}
+    if path == "/api/play-english":
+        g = STATE.game(gid)
+        r = installer.play_english(g, lambda appid: open_external(f"steam://run/{appid}"))
+        STATE.invalidate()
+        if r.get("ok"):
+            threading.Thread(target=_reenable_later, args=(gid,), daemon=True).start()
+        return r
+    if path == "/api/request-game":
+        name = str(body.get("name", "")).strip()
+        if not 2 <= len(name) <= 120:
+            raise LibraryError("اكتب اسم اللعبة أولاً.", "no_name")
+        url = catalog.request_url(name, STATE.catalog().get("report_base"))
+        if body.get("open") is True:
+            open_external(url)
+        return {"ok": True, "url": url}
     if path == "/api/heartbeat":
         return {"ok": True}
     if path == "/api/bye":
@@ -354,7 +399,8 @@ class Handler(BaseHTTPRequestHandler):
                          ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
                          ".ico": "image/x-icon"}.get(p.suffix) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
                 return self._send(200, p.read_bytes(), ctype)
-            if u.path.startswith("/api/") and not self._token_ok(q if u.path.startswith("/api/cover/") else None):
+            img = u.path.startswith(("/api/cover/", "/api/shot/"))
+            if u.path.startswith("/api/") and not self._token_ok(q if img else None):
                 return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
             if u.path == "/api/ping":
                 return self.send_json({"ok": True, "app": "arrabha-library", "version": VERSION})
@@ -363,6 +409,12 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/cover/([a-z0-9][a-z0-9-]{0,63})", u.path)
             if m:
                 got = covers.get(STATE.game(m.group(1)))
+                if not got:
+                    return self.send_json({"ok": False}, 404)
+                return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})
+            m = re.fullmatch(r"/api/shot/([a-z0-9][a-z0-9-]{0,63})/(\d)/(before|after)", u.path)
+            if m:
+                got = covers.get_shot(STATE.game(m.group(1)), int(m.group(2)), m.group(3))
                 if not got:
                     return self.send_json({"ok": False}, 404)
                 return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})

@@ -151,6 +151,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="arrabha_library", description="Arrabha Library")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--no-browser", action="store_true", help="start the server only (tests)")
+    ap.add_argument("--background", action="store_true",
+                    help="start with Windows: check for new / updated translations once a day, notify, exit")
     ap.add_argument("--restore-all", nargs="?", const="", metavar="RESULT_JSON",
                     help="remove every installed translation (the uninstaller runs this) and exit")
     a = ap.parse_args(argv)
@@ -168,6 +170,19 @@ def main(argv=None) -> int:
     except (AttributeError, ValueError):
         pass
     lock = InstanceLock()
+    if a.background:
+        if not lock.acquire():
+            return 0                          # the app is open: it shows the news itself
+        try:
+            from .news import run_background
+            r = run_background()
+            print(json.dumps({"ran": r["ran"], "items": len(r["items"])}), flush=True)
+            return 0
+        except Exception:  # noqa: BLE001 - a background check never bothers the user
+            logging.getLogger("arrabha_library").exception("background check failed")
+            return 1
+        finally:
+            lock.release()
     if not lock.acquire():
         if a.restore_all is not None:
             print("مكتبة عرّبها تعمل الآن. أغلقها ثم حاول مرة أخرى.", flush=True)

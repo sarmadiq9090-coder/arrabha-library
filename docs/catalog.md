@@ -27,7 +27,15 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `size` | int | copy: yes | zip size in bytes (download cap = size + 64 KiB) |
 | `removal` | object | copy: yes | `{"delete": [...], "dirs": [...], "restore": [...]}`: plain relative paths. Every file in the zip must be listed in `delete` or `restore`, else the zip is refused. Removal itself is driven by the install journal, not by this list. |
 | `detect` | array | no | relative paths that must exist in a game folder the user picks («حدّد مجلد اللعبة»), e.g. `"CatMailCo.exe"`, `"CatMailCo_Data/"` (trailing `/` = folder). Without it a non-Steam folder cannot be chosen. |
-| `shots` | array | no | up to 10 `{"before": url, "after": url}` images on allowed hosts; the card shows the first `after`, lazily |
+| `shots` | array | no | up to 10 `{"before": url, "after": url, "caption_ar": text}` images on allowed hosts (caption ≤ 200 chars, optional). Shown in the card's «صور قبل التعريب وبعده» gallery (scroll-snap, arrow keys), fetched through the app's server (`/api/shot/<id>/<n>/<before|after>`, same rules and 7-day cache as covers) |
+| `scope` | string | no | `full` (the whole game) or `menus` (menus only); the page can filter by it |
+| `added` | date | no | `YYYY-MM-DD` the translation joined the catalog; «الأحدث» sort and «ما الجديد» |
+| `translator` | string | no | ≤ 80 chars, shown as «عرّبها: …» |
+| `date` | date | no | `YYYY-MM-DD` of this translation version (credits; also the «الأحدث» sort when `added` is absent) |
+| `lines` | integer | no | number of translated lines (credits) |
+| `reviewed_pct` | number | no | 0–100, share reviewed by a person (credits) |
+| `epic_app` | string | no | Epic `AppName` (store `epic`): found through the launcher's manifests `C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item` |
+| `gog_id` | digits | no | GOG game id (store `gog`): found through `HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id>` (`path`) |
 | `quality_ar` | string | no | short badge text (≤ 80 chars) |
 | `toggle_hint` | bool | no | shows «اضغط Alt+T للتبديل بين العربية والإنجليزية» |
 | `tested_builds` | array | no | Steam build ids (digit strings) the translation was tested on. When present it replaces the `build_id` comparison: the card shows «متوافق مع نسختك» on a match, «غير مجرَّب على نسختك» on a mismatch (install then needs the confirm), «نسخة اللعبة غير معروفة» without an appmanifest. A Steam `copy` entry needs `build_id` or `tested_builds`. |
@@ -108,3 +116,10 @@ A network or cached catalog never accepts a local path.
 (The `appid`, `build_id`, `sha256` and `size` values above are placeholders.)
 
 Top-level `report_url` (optional, same rule as the entry field) is the default for entries without their own. A translation whose `removal.dirs` names a top-level folder (e.g. `BepInEx`, `dotnet`) is refused when that folder already exists in the game and the app has no journal and the translation is not installed by hand there (someone else's mods).
+
+Before downloading, the app refuses a game folder that already has another mod loader it did not install: a top-level
+folder from `removal.dirs`, `BepInEx`, `MelonLoader`, `winhttp.dll` / `version.dll` / `dinput8.dll` proxies or a
+doorstop (`doorstop_config.ini`, `.doorstop_version`), unless it is this very translation installed by hand (adopt).
+
+Game requests («اطلب تعريب لعبة») open a prefilled issue «طلب تعريب: <name>» with the `game-request` label at the
+top-level `report_url` (default: the site repo's issues).

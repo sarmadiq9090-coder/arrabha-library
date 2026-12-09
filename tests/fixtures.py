@@ -56,8 +56,16 @@ class LibCase(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"ARRABHA_LIBRARY_HOME": str(self.home),
                                                 "ARRABHA_STEAM_LIBS": str(self.lib),
                                                 "ARRABHA_LIBRARY_CATALOG": str(self.root / "cat" / "catalog.json"),
-                                                "USERPROFILE": str(self.root / "user")})
+                                                "USERPROFILE": str(self.root / "user"),
+                                                "ARRABHA_EPIC_MANIFESTS": str(self.root / "epic")})
         self.env.start()
+        self.gog = {}                       # never the real registry, never the real Run key or notifications
+        self.patches = [mock.patch("arrabha_library.stores.gog_registry", side_effect=lambda: self.gog),
+                        mock.patch("arrabha_library.settings.run_key_set", side_effect=AssertionError("real Run key")),
+                        mock.patch("arrabha_library.settings.run_key_delete", side_effect=AssertionError("real Run key")),
+                        mock.patch("arrabha_library.news.notify", side_effect=AssertionError("real notification"))]
+        for p in self.patches:
+            p.start()
         self.tasks = NOT_RUNNING
         self.tl = mock.patch("arrabha_library.steam.tasklist", side_effect=lambda: self.tasks)
         self.tl.start()
@@ -72,6 +80,8 @@ class LibCase(unittest.TestCase):
     def tearDown(self):
         from arrabha_library import installer
         installer._after_file = None
+        for p in self.patches:
+            p.stop()
         self.tl.stop()
         self.env.stop()
         self._tmp.cleanup()

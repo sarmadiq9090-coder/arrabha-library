@@ -110,3 +110,11 @@ def refuse_if_running(game_dir: Path, check_steam: bool = True) -> None:
     running = sorted(e for e in exe_names(game_dir) if f'"{e}"' in out)
     if running:
         raise LibraryError(GAME_AR.format(names="، ".join(running)), "game_running", ",".join(running))
+
+
+def game_running(game_dir: Path) -> bool:
+    """True when an exe of the game runs, or when the process list cannot be read (the safe answer)."""
+    out = tasklist()
+    if out is None:
+        return True
+    return any(f'"{e}"' in out for e in exe_names(game_dir))

@@ -13,7 +13,7 @@
   --t-small:.875rem;--t-body:1rem;--t-title:1.75rem;
   --r-s:8px;--r-m:14px;
   --display:"Lalezar","Segoe UI",Tahoma,sans-serif;--body:"Mada","Segoe UI",Tahoma,sans-serif}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;
   --paper:#0f1a14;--card:#16241c;--ink:#eaf2e6;--soft:#aebdb2;--rule:#2a3b31;--line:#7f9286;
   --forest:#c6f24e;--on-forest:#123b2a;--accent-text:#c6f24e;--lime:#c6f24e;--on-lime:#123b2a;
   --sun:#ffe07a;--on-sun:#3d2c00;--rose:#ffb3c7;--on-rose:#4d0d1e;--mist:#2a3b31;--on-mist:#dbe7d8;
@@ -192,3 +192,36 @@ dialog::backdrop{background:var(--shade)}
 .avnote{display:grid;gap:var(--s2);background:var(--bad-bg);color:var(--ink);padding:var(--s2) var(--s3);border-radius:var(--r-s);font-size:var(--t-small)}
 .avnote p{margin:0}
 .avacts{display:flex;flex-wrap:wrap;gap:var(--s2)}
+
+/* settings: a chosen theme wins over Windows' (same dark tokens as above; tests/test_contrast.py checks they match) */
+:root[data-theme=dark]{color-scheme:dark;
+  --paper:#0f1a14;--card:#16241c;--ink:#eaf2e6;--soft:#aebdb2;--rule:#2a3b31;--line:#7f9286;
+  --forest:#c6f24e;--on-forest:#123b2a;--accent-text:#c6f24e;--lime:#c6f24e;--on-lime:#123b2a;
+  --sun:#ffe07a;--on-sun:#3d2c00;--rose:#ffb3c7;--on-rose:#4d0d1e;--mist:#2a3b31;--on-mist:#dbe7d8;
+  --bad:#ffa3b3;--bad-bg:#3a1820;--ok:#c6f24e;--ok-bg:#1f3325;--focus:#8ab8ff;--shade:rgba(0,0,0,.6);
+  --cover-a:#0b2419;--cover-b:#123b2a;--cover-ink:#eaf2e6}
+:root[data-font="0"]{font-size:100%}
+:root[data-font="1"]{font-size:112.5%}
+:root[data-font="2"]{font-size:125%}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);margin-bottom:var(--s4);font-size:var(--t-small)}
+.toolbar select{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:var(--r-s);padding:var(--s1) var(--s2);min-height:2.25rem}
+.pillcount{display:inline-block;min-width:1.4em;padding:0 .35em;border-radius:999px;background:var(--lime);color:var(--on-lime);font-weight:700;text-align:center}
+.catinfo{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;justify-content:flex-end}
+.radios{border:1px solid var(--rule);border-radius:var(--r-s);padding:var(--s2) var(--s3);margin:0 0 var(--s3);display:grid;gap:var(--s2)}
+.radios legend{font-weight:700;padding:0 var(--s1)}
+.radios label{display:flex;gap:var(--s2);align-items:center;min-height:44px}
+.setrow{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.setrow p{margin:0;flex:1 1 100%;direction:ltr;text-align:right;word-break:break-all}
+#req-name{font:inherit;width:100%;padding:var(--s2);border:2px solid var(--line);border-radius:var(--r-s);background:var(--paper);color:var(--ink);margin:var(--s1) 0 var(--s3)}
+.credits{margin:0}
+.wn{list-style:none;margin:0;padding:0;display:grid;gap:var(--s2)}
+dialog.wide{width:min(56rem,calc(100vw - 2rem))}
+.gtrack{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;gap:var(--s3);border-radius:var(--r-s)}
+.gslide{scroll-snap-align:start;display:grid;gap:var(--s2)}
+.gpair{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+.gpair figure{margin:0;display:grid;gap:var(--s1)}
+.gpair img{width:100%;aspect-ratio:16/9;object-fit:contain;background:var(--mist);border-radius:var(--r-s)}
+.gpair figcaption{font-weight:700;font-size:var(--t-small);text-align:center}
+.gnav{display:flex;justify-content:space-between;margin-top:var(--s2)}
+.banner.news{border-inline-start-color:var(--lime)}
+@media (max-width:760px){.gpair{grid-template-columns:1fr}}
