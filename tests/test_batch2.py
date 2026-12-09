@@ -48,6 +48,16 @@ class DisableEnable(LibCase):
         self.assertIsNone(installer.load_journal("fake-game"))
         self.assertFalse(stash.exists())
 
+    def test_restore_all_while_disabled(self):
+        before = tree(self.game_dir)
+        installer.install(self.game())
+        installer.disable("fake-game")
+        installer.restore_all()
+        self.assertEqual(tree(self.game_dir), before)
+        self.assertIsNone(installer.load_journal("fake-game"))
+        self.assertFalse(installer.stash_root("fake-game").exists())
+        self.assertFalse(installer.versions_root("fake-game").exists())
+
     def test_enable_checks_stash_hashes(self):
         installer.install(self.game())
         installer.disable("fake-game")
@@ -182,6 +192,28 @@ class Resume(LibCase):
         self.assertTrue(net._sidecar(self.part).is_file())
 
 
+class ResumeThroughInstall(LibCase):
+    def test_second_install_resumes(self):
+        g = dict(self.game(), zip_url="https://github.com/o/r/releases/download/v1/pkg.zip")
+        g.pop("zip_local", None)
+        data = (self.root / "cat" / "pkg.zip").read_bytes()
+        half = len(data) // 2
+
+        class Cut(FakeResp):
+            def read(self, n=-1):
+                if self.tell() >= half:
+                    raise OSError("connection reset")
+                return super().read(min(n if n > 0 else half, half - self.tell()))
+        with mock.patch.object(net, "_open", return_value=Cut(data)):
+            with self.assertRaises(LibraryError):
+                installer.install(g)
+        with mock.patch.object(net, "_open", return_value=FakeResp(
+                data[half:], 206, f"bytes {half}-{len(data) - 1}/{len(data)}")) as op:
+            r = installer.install(g)
+        self.assertTrue(r["ok"])
+        self.assertEqual(op.call_args.kwargs["headers"], {"Range": f"bytes={half}-"})
+
+
 class PreviousVersion(LibCase):
     def test_rollback_to_previous(self):
         installer.install(self.game())
@@ -226,8 +258,9 @@ class Diagnostics(LibCase):
     def test_no_user_name_or_profile_path(self):
         user = "zqtestuser"
         profile = str(self.root / "Users" / user)
-        with mock.patch.dict(os.environ, {"USERNAME": user, "USERPROFILE": profile,
-                                          "LOCALAPPDATA": profile + "\\AppData\\Local"}):
+        with mock.patch.dict(os.environ, {"USERNAME": user, "USERPROFILE": profile, "TEMP": "Q:/t1", "TMP": "Q:/t2",
+                                          "LOCALAPPDATA": profile + "\\AppData\\Local"}), \
+                mock.patch.object(diagnostics.Path, "home", return_value=Path(profile)):
             installer.install(self.game())
             diagnostics.log_file().write_text(
                 f"2026-12-09 INFO opened {profile}\\Downloads\\x.zip for {user}\n"

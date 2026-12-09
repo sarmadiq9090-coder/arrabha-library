@@ -446,7 +446,7 @@ async function diagnosticsFlow() {
   const r = await api("/api/diagnostics", {});
   if (!r.text) { okOrToast(r); return; }
   const save = await dialog("ملف التشخيص", [
-    el("p", {text: "هذا هو النص كاملاً كما سيُحفظ. لا يحوي اسم المستخدم ولا مسارات حاسوبك. لا يُرسل إلى أي مكان؛ أنت من يرفقه بالبلاغ إن شئت."}),
+    el("p", {text: "هذا هو النص كاملاً كما سيُحفظ. استبدلنا اسم المستخدم ومجلدك الشخصي ومجلدات الألعاب برموز مثل <USER> و<GAME>. لا يُرسل إلى أي مكان؛ أنت من يرفقه بالبلاغ إن شئت."}),
     el("pre", {class: "ltr diag", dir: "ltr", tabindex: "0", text: r.text})],
     [{text: "إلغاء", value: false}, {text: "احفظه في التنزيلات", value: true, cls: "primary"}]);
   if (!save) return;

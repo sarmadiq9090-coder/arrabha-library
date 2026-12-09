@@ -25,8 +25,27 @@ def log_file() -> Path:
     return p / "library.log"
 
 
+def _game_roots() -> list[str]:
+    """Game folders and Steam libraries (any drive): shown as <GAME>."""
+    from . import installer, steam
+    out = []
+    try:
+        out += [j["game_dir"] for j in installer.scan_journals()[0].values()]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        out += [str(x) for x in steam.libraries()]
+    except Exception:  # noqa: BLE001
+        pass
+    return [x for x in out if x and len(x) > 3]
+
+
 def scrub(text: str) -> str:
-    """User name and profile path → <USER> (every spelling: back / forward slashes, any case)."""
+    """Game folders / Steam libraries → <GAME>; user name and profile path → <USER> (every spelling: back /
+    forward slashes, any case)."""
+    for v in sorted(set(_game_roots()), key=len, reverse=True):
+        for form in {v, v.replace("\\", "/"), v.replace("\\", "\\\\")}:
+            text = re.sub(re.escape(form), "<GAME>", text, flags=re.IGNORECASE)
     subs = set()
     for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP"):
         v = os.environ.get(k)

@@ -1188,7 +1188,8 @@ def adopt(game: dict) -> dict:
             j = {"format": 1, "id": gid, "state": "installed", "kind": "adopted", "game_dir": str(game_dir),
                  "appid": game.get("appid", ""), "source": loc["source"], "build_id": loc["buildid"],
                  "catalog_build_id": game.get("build_id", ""), "version": game.get("version", ""),
-                 "zip_sha256": game["sha256"], "added": added, "replaced": replaced, "dirs": [],
+                 "zip_sha256": game["sha256"], "added": added, "replaced": replaced,
+                 "dirs": [d for d in game["removal"].get("dirs", []) if safe_dst(game_dir, d).is_dir()],
                  "not_matching": other}
             _save(j)
         finally:
