@@ -1,0 +1,458 @@
+/* مكتبة عرّبها: the page. Text only through textContent (catalog data is remote data), links only after a check. */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const STEP_AR = {download: "تنزيل", verify: "تحقق", backup: "نسخة احتياطية", install: "تثبيت"};
+const STEPS = ["download", "verify", "backup", "install"];
+const ICON = {
+  ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5v.01"/>',
+  bad: '<circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>',
+  idle: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  down: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+};
+let S = null;               // the last /api/state
+let busyId = null;          // the game whose job runs ("" for an all-games job)
+let qTimer = null;
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids) if (c) n.append(c);
+  return n;
+}
+function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "ic"); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = ICON[name];            // fixed strings above only
+  return s;
+}
+function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " ميغابايت"; }
+function safeHttps(u) {
+  try { const x = new URL(u); return x.protocol === "https:" ? x.href : ""; } catch (e) { return ""; }
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  let r;
+  try { r = await fetch(path, opt); } catch (e) {
+    return {ok: false, message_ar: "البرنامج لا يستجيب. أغلقه ثم افتحه من جديد."};
+  }
+  try { return await r.json(); } catch (e) { return {ok: false, message_ar: "ردّ غير متوقع من البرنامج. حاول مرة أخرى."}; }
+}
+
+/* ---------------------------------------------------------------- toasts + dialog */
+function toast(text, bad) {
+  const t = el("div", {class: "toast" + (bad ? " bad" : "")}, el("p", {text}),
+    el("button", {type: "button", "aria-label": "أغلق التنبيه", text: "×", onclick: () => t.remove()}));
+  $("toasts").append(t);
+  setTimeout(() => t.remove(), bad ? 12000 : 7000);
+}
+
+let lastFocus = null;
+function dialog(title, body, buttons) {
+  const d = $("dlg");
+  lastFocus = document.activeElement;
+  $("dlg-title").textContent = title;
+  const b = $("dlg-body"); b.replaceChildren(...[].concat(body));
+  const a = $("dlg-actions"); a.replaceChildren();
+  return new Promise((resolve) => {
+    for (const x of buttons) {
+      a.append(el("button", {type: "button", class: x.cls || "ghost", text: x.text, onclick: () => { d.close(); resolve(x.value); }}));
+    }
+    d.onclose = () => { resolve(null); if (lastFocus && lastFocus.isConnected) lastFocus.focus(); };
+    d.showModal();
+    const first = a.querySelector("button"); if (first) first.focus();
+  });
+}
+function confirmDanger(title, lines, yes) {
+  return dialog(title, lines.map((t) => el("p", {text: t})),
+    [{text: "إلغاء", value: false}, {text: yes, value: true, cls: "danger primary"}]);
+}
+
+/* ---------------------------------------------------------------- state */
+async function load(opts = {}) {
+  const q = $("q").value.trim();
+  const url = "/api/state?q=" + encodeURIComponent(q) + (opts.refresh ? "&refresh=1" : "");
+  const s = await api(url);
+  if (!s.games) { banners([{cls: "bad", text: s.message_ar || "تعذّر تحميل الصفحة."}]); return; }
+  S = s;
+  const resume = s.job && s.job.state === "running" && busyId === null;   // a job started before this page opened
+  if (resume) { busyId = s.job.game || ""; lastJob = s.job; }
+  render();
+  if (resume) poll(s.job.id, s.games.find((g) => g.id === s.job.game) || null);
+  if (s.catalog.stale && !opts.refresh) load({refresh: true});      // first paint from the cache, then the network
+  if (!opts.refresh && !opts.quiet && location.hash.startsWith("#confirm-remove=")) {   // screenshots / deep link
+    const g = s.games.find((x) => x.id === decodeURIComponent(location.hash.slice(16)));
+    history.replaceState(null, "", location.pathname);
+    if (g) removeOne(g);
+  }
+}
+
+function banners(list) {
+  $("banners").replaceChildren(...list.map((b) => {
+    const n = el("div", {class: "banner " + (b.cls || ""), role: b.cls === "bad" ? "alert" : null}, el("p", {text: b.text}));
+    if (b.button) n.append(b.button);
+    return n;
+  }));
+}
+
+function render() {
+  const s = S;
+  $("ver").textContent = s.version;
+  $("request").href = safeHttps(s.request_url) || "https://fastkiwi.app/";
+  const c = s.catalog;
+  $("catdate").textContent = c.updated ? "آخر تحديث للفهرس: " + c.updated : "";
+  const bs = [];
+  if (s.blocked_ar) bs.push({cls: "bad", text: s.blocked_ar,
+    button: el("button", {type: "button", class: "primary", text: "فهمت", onclick: ackCorrupt})});
+  if (c.error_ar) bs.push({cls: "bad", text: c.error_ar,
+    button: el("button", {type: "button", class: "ghost", text: "حاول مرة أخرى", onclick: () => load({refresh: true})})});
+  if (c.warning_ar) bs.push({cls: "warn", text: c.warning_ar});
+  if (c.library) {
+    bs.push({text: "إصدار جديد من «مكتبة عرّبها» متاح: " + c.library.version + ". نزّله من صفحته الرسمية.",
+      button: el("button", {type: "button", class: "secondary", text: "افتح صفحة التنزيل",
+        onclick: () => api("/api/open-page", {url: c.library.url})})});
+  }
+  for (const r of s.recovered || []) {
+    bs.push({cls: r.ok ? "" : "bad", text: "كان تثبيت سابق قد انقطع، فأرجعنا اللعبة إلى ما كانت عليه. " + (r.message_ar || "")});
+  }
+  banners(bs);
+
+  const mine = s.games.filter((g) => g.mine);
+  $("mine").hidden = mine.length === 0;
+  $("mine-grid").replaceChildren(...mine.map(card));
+  $("all-grid").replaceChildren(...s.games.map(card));
+  $("count").textContent = s.games.length ? s.games.length + (s.query ? " نتيجة" : " تعريب") : "";
+  $("installall").disabled = busyId !== null || !mine.some((g) => g.status.state === "ready");
+  $("restoreall").disabled = busyId !== null;
+
+  const empty = $("empty");
+  empty.hidden = s.games.length > 0;
+  if (!s.games.length) {
+    const link = el("a", {href: $("request").href, text: "اطلب تعريبها", onclick: openRequest});
+    empty.replaceChildren(...(s.query
+      ? [el("h3", {text: "لا توجد نتائج لـ «" + s.query + "»"}),
+         el("p", {}, document.createTextNode("جرّب الاسم الإنجليزي أو جزءاً من الاسم. إن لم تكن اللعبة في الفهرس بعد، "), link, document.createTextNode("."))]
+      : [el("h3", {text: c.error_ar ? "الفهرس غير متاح الآن" : "لا توجد تعريبات في الفهرس بعد"}),
+         el("p", {text: c.error_ar ? "تحقق من اتصالك بالإنترنت ثم اضغط «حدّث الفهرس»." : "عد لاحقاً، أو اطلب تعريب لعبتك."})]));
+  }
+  if (busyId !== null) pollRender();
+}
+
+/* ---------------------------------------------------------------- one card */
+const PILL = {
+  page: ["idle", "idle", "يُثبَّت من صفحته"],
+  no_game: ["idle", "idle", "اللعبة غير مثبّتة هنا"],
+  ready: ["ok", "down", "جاهز للتثبيت"],
+  build_differs: ["warn", "warn", "نسخة اللعبة مختلفة"],
+  installed: ["ok", "ok", "التعريب مثبّت"],
+  game_updated: ["warn", "warn", "تحدّثت اللعبة"],
+  reverted: ["warn", "warn", "أعاد Steam الملفات"],
+  unfinished: ["bad", "bad", "عملية لم تكتمل"],
+};
+
+function card(g) {
+  const st = g.status || {state: "no_game"};
+  const [cls, ic, label] = st.state === "installed" && st.update_available ? ["warn", "down", "تحديث للتعريب متاح"] : (PILL[st.state] || PILL.no_game);
+  const li = el("li", {class: "card", "data-id": g.id});
+  const cover = el("div", {class: "cover"});
+  const shot = (g.shots || [])[0];
+  const img = shot && safeHttps(shot.after);
+  if (img) cover.append(el("img", {src: img, alt: "لقطة من اللعبة بالعربية", loading: "lazy", decoding: "async"}));
+  else cover.append(el("div", {class: "type", "aria-hidden": "true", text: g.name_ar}));
+  cover.append(el("span", {class: "sticker " + cls}, icon(ic), el("span", {text: label})));
+  li.append(cover);
+
+  const body = el("div", {class: "body"});
+  body.append(el("h3", {text: g.name_ar}), el("p", {class: "en ltr", lang: "en", text: g.name_en}));
+  const facts = el("ul", {class: "facts"});
+  if (g.version) facts.append(el("li", {}, document.createTextNode("التعريب "), el("span", {dir: "ltr", text: g.version})));
+  if (g.size) facts.append(el("li", {dir: "rtl", text: mb(g.size)}));
+  if (typeof g.downloads === "number") facts.append(el("li", {text: "نُزّل " + g.downloads.toLocaleString("en") + " مرة"}));
+  if (st.state === "installed" && st.installed_version && st.update_available) facts.append(el("li", {text: "المثبّت: " + st.installed_version}));
+  body.append(facts);
+  const badges = el("div", {class: "badges"});
+  if (g.quality_ar) badges.append(el("span", {class: "badge", text: g.quality_ar}));
+  if (st.build_note_ar) badges.append(el("span", {class: "badge", text: st.build_note_ar}));
+  if (badges.childNodes.length) body.append(badges);
+  if (g.note_ar) body.append(el("p", {class: "note", text: g.note_ar}));
+  if (g.toggle_hint) body.append(el("p", {class: "hint"}, document.createTextNode("اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية")));
+  if (st.message_ar) body.append(el("p", {class: "result bad", text: st.message_ar}));
+  if (st.check_ar) body.append(el("p", {class: "result bad", text: st.check_ar}));
+  if (st.state === "unfinished") body.append(el("p", {class: "result bad", text: "عملية سابقة لم تكتمل. أغلق البرنامج وافتحه من جديد ليُرجع اللعبة إلى ما كانت عليه."}));
+
+  let confirmBox = null;
+  if (st.state === "build_differs" || (st.state === "game_updated")) {
+    const id = "cf-" + g.id;
+    confirmBox = el("input", {type: "checkbox", id});
+    const txt = st.state === "build_differs"
+      ? "نسخة اللعبة عندك (" + st.game_build + ") تختلف عن النسخة التي جُرّب عليها التعريب (" + st.catalog_build + "). أفهم ذلك وأريد التثبيت."
+      : "إن أعدت التثبيت على نسخة اللعبة الجديدة فقد لا يعمل التعريب كما جُرّب. أفهم ذلك.";
+    body.append(el("div", {class: "confirm"}, confirmBox, el("label", {for: id, text: txt})));
+  }
+  body.append(el("div", {class: "progress", "data-progress": g.id, hidden: true}));
+  body.append(el("p", {class: "result", "data-result": g.id, role: "status", "aria-live": "polite"}));
+
+  const acts = actionsFor(g, st, () => confirmBox ? confirmBox.checked : false);
+  const row = el("div", {class: "actions"});
+  if (acts.primary) {
+    const p = el("button", {type: "button", class: "primary", text: acts.primary.text, onclick: acts.primary.run});
+    if (acts.primary.needsConfirm && confirmBox) {
+      p.disabled = true;
+      confirmBox.addEventListener("change", () => { p.disabled = !confirmBox.checked || busyId !== null; });
+    }
+    row.append(p);
+  }
+  if (acts.more.length) row.append(moreMenu(g, acts.more));
+  body.append(row);
+  li.append(body);
+  if (busyId !== null) for (const b of li.querySelectorAll(".actions button")) b.disabled = true;
+  return li;
+}
+
+function actionsFor(g, st, confirmed) {
+  const more = [];
+  const page = {text: "افتح الصفحة", run: () => api("/api/open-page", {id: g.id})};
+  const dl = {text: "نزّل الملف فقط", run: () => downloadOnly(g)};
+  const dlTo = {text: "نزّل الملف إلى مجلد أختاره", run: () => downloadOnly(g, true)};
+  if (g.install === "page") return {primary: page, more: []};
+  const install = {text: "ثبّت التعريب", run: () => runJob("/api/install", g, {confirm_build: confirmed()})};
+  const remove = {text: "أزل التعريب", danger: true, run: () => removeOne(g)};
+  const verify = {text: "افحص التعريب", run: () => verifyOne(g)};
+  const report = {text: "أبلغ عن خطأ في الترجمة", run: () => api("/api/report", {id: g.id}).then(okOrToast)};
+  const play = {text: "العب", run: () => api("/api/play", {id: g.id}).then(okOrToast)};
+  const choose = {text: "حدّد مجلد اللعبة", run: () => chooseFolder(g)};
+  let primary = null;
+  switch (st.state) {
+    case "no_game":
+      primary = st.can_choose ? choose : null;
+      more.push(dl, dlTo, page);
+      break;
+    case "ready":
+      primary = install; more.push(dl, dlTo, page);
+      if (st.source === "manual") more.push(choose);
+      break;
+    case "build_differs":
+      primary = Object.assign({}, install, {needsConfirm: true}); more.push(dl, dlTo, page);
+      break;
+    case "installed":
+      if (st.update_available) primary = {text: "حدّث", run: () => runJob("/api/update", g, {confirm_build: false})};
+      else primary = st.can_play ? play : verify;
+      if (primary !== verify) more.push(verify);
+      if (st.can_play && primary !== play) more.push(play);
+      more.push(report, page, remove);
+      break;
+    case "reverted":
+      primary = {text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: false})};
+      more.push(verify, page, remove);
+      break;
+    case "game_updated":
+      primary = remove;
+      more.push({text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, page);
+      break;
+    default:
+      more.push(page);
+  }
+  return {primary, more};
+}
+
+function moreMenu(g, items) {
+  const wrap = el("div", {class: "menuwrap"});
+  const btn = el("button", {type: "button", class: "ghost", "aria-haspopup": "menu", "aria-expanded": "false",
+    "aria-label": "إجراءات أخرى لـ " + g.name_ar, text: "⋯"});
+  const menu = el("div", {class: "menu", role: "menu", hidden: true});
+  const close = (focusBtn) => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); if (focusBtn) btn.focus(); };
+  for (const it of items) {
+    menu.append(el("button", {type: "button", role: "menuitem", class: it.danger ? "danger-item" : null, text: it.text,
+      onclick: () => { close(false); it.run(); }}));
+  }
+  btn.addEventListener("click", () => {
+    const open = menu.hidden;
+    document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; });
+    menu.hidden = !open; btn.setAttribute("aria-expanded", String(open));
+    if (open) menu.querySelector("button").focus();
+  });
+  menu.addEventListener("keydown", (e) => {
+    const bs = [...menu.querySelectorAll("button")];
+    const i = bs.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); close(true); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); bs[(i + 1) % bs.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); bs[(i - 1 + bs.length) % bs.length].focus(); }
+    else if (e.key === "Tab") close(false);
+  });
+  wrap.append(btn, menu);
+  return wrap;
+}
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".menuwrap")) document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; });
+});
+
+function okOrToast(r) { if (r && r.ok === false && r.message_ar) toast(r.message_ar, true); }
+function setResult(gid, text, bad) {
+  const n = document.querySelector(`[data-result="${CSS.escape(gid)}"]`);
+  if (n) { n.textContent = text; n.className = "result " + (bad ? "bad" : "ok"); }
+}
+
+/* ---------------------------------------------------------------- jobs */
+let lastJob = null;
+async function runJob(path, g, body) {
+  if (busyId !== null) return;
+  const r = await api(path, Object.assign({id: g ? g.id : ""}, body || {}));
+  if (!r.job) { if (r.message_ar) { toast(r.message_ar, true); if (g) setResult(g.id, r.message_ar, true); } return r; }
+  busyId = g ? g.id : "";
+  lastJob = r.job;
+  disableAll(true);
+  return poll(r.job.id, g);
+}
+
+function disableAll(on) {
+  document.querySelectorAll(".actions button, #installall, #restoreall").forEach((b) => { b.disabled = on; });
+}
+
+function progressView(j) {
+  const box = el("div", {class: "progress-inner"});
+  const steps = el("ol", {class: "steps", "aria-label": "خطوات العملية"});
+  const at = STEPS.indexOf(j.step);
+  if (["install", "update", "reinstall", "repair", "download"].includes(j.kind)) {
+    const list = j.kind === "download" ? ["download", "verify"] : STEPS;
+    list.forEach((s, i) => steps.append(el("li", {class: i < at ? "done" : i === at ? "now" : null,
+      "aria-current": i === at ? "step" : null, text: STEP_AR[s]})));
+    box.append(steps);
+  }
+  const pct = j.total ? Math.min(100, Math.round(j.got * 100 / j.total)) : null;
+  const downloading = j.step === "download" && j.total;
+  const bar = el("div", {class: "bar" + (downloading ? "" : " indet"), role: "progressbar", "aria-label": "التقدّم",
+    "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": downloading ? String(pct) : null});
+  const fill = el("span");
+  if (downloading) fill.style.width = pct + "%";
+  bar.append(fill);
+  box.append(bar);
+  const line = el("div", {class: "pline"});
+  if (downloading) {
+    const num = (n) => (n / 1048576).toFixed(1);
+    line.append(el("span", {}, el("bdi", {dir: "ltr", class: "pct", text: pct + "%"}),
+      document.createTextNode(" نُزّل " + num(j.got) + " من " + num(j.total) + " ميغابايت")));
+  } else {
+    line.append(el("span", {text: STEP_AR[j.step] ? "جارٍ: " + STEP_AR[j.step] + "…" : "جارٍ العمل…"}));
+  }
+  if (j.cancellable && j.step === "download") {
+    line.append(el("button", {type: "button", class: "ghost", text: "ألغِ التنزيل", onclick: () => api("/api/cancel", {job: j.id})}));
+  }
+  box.append(line);
+  return box;
+}
+
+function pollRender() {
+  if (!lastJob || busyId === null) return;
+  const p = busyId ? document.querySelector(`[data-progress="${CSS.escape(busyId)}"]`) : null;
+  if (p) { p.hidden = false; p.replaceChildren(progressView(lastJob)); }
+  disableAll(true);
+}
+
+async function poll(id, g) {
+  for (;;) {
+    const j = await api("/api/job/" + id);
+    lastJob = j;
+    pollRender();
+    if (j.state === "done" || j.state === "error" || j.state === "gone") {
+      busyId = null; lastJob = null;
+      const r = j.result || {};
+      const bad = j.state !== "done" || r.ok === false;
+      await load({quiet: true});
+      const text = r.message_ar || (bad ? "لم تكتمل العملية." : "تمّ.");
+      if (g) setResult(g.id, text, bad);
+      toast(text, bad);
+      return Object.assign({}, r, {_bad: bad});
+    }
+    await new Promise((res) => setTimeout(res, 300));
+  }
+}
+
+/* ---------------------------------------------------------------- actions */
+async function removeOne(g) {
+  const ok = await confirmDanger("إزالة تعريب «" + g.name_ar + "»", [
+    "سنحذف ملفات التعريب التي أضفناها، ونُرجع ملفات اللعبة الأصلية من النسخة الاحتياطية.",
+    "الملفات التي تغيّرت بعد التثبيت (بتحديث للعبة أو بتعديل منك) نتركها كما هي ونخبرك بأسمائها.",
+    "أغلق اللعبة وSteam قبل المتابعة."], "أزل التعريب");
+  if (ok) runJob("/api/remove", g);
+}
+
+async function verifyOne(g) {
+  const r = await api("/api/verify", {id: g.id});
+  if (r.ok === false && !r.missing) { toast(r.message_ar, true); return; }
+  setResult(g.id, r.message_ar, !r.ok);
+  if (!r.ok && r.repairable) {
+    const fix = await dialog("نتيجة فحص «" + g.name_ar + "»", [el("p", {text: r.message_ar}),
+      el("p", {class: "small soft", text: "«أصلح» ينزّل التعريب من جديد ويتحقق منه، ثم يعيد كتابة الملفات الناقصة أو المتغيّرة فقط."})],
+      [{text: "لاحقاً", value: false}, {text: "أصلح", value: true, cls: "primary"}]);
+    if (fix) runJob("/api/repair", g);
+  } else {
+    toast(r.message_ar, !r.ok);
+  }
+}
+
+async function downloadOnly(g, choose) {
+  const r = await runJob("/api/download", g, {choose: !!choose});
+  if (!r || r._bad || !r.path) return;
+  const body = [el("p", {text: "حفظنا الملف هنا:"}), el("pre", {class: "ltr", dir: "ltr", text: r.path})];
+  if (r.readme_ar) body.push(el("p", {text: "خطوات التثبيت اليدوي:"}), el("pre", {text: r.readme_ar}));
+  dialog("نُزّل ملف «" + g.name_ar + "»", body, [{text: "حسناً", value: true, cls: "primary"}]);
+}
+
+async function chooseFolder(g) {
+  disableAll(true);
+  const r = await api("/api/choose-folder", {id: g.id});
+  disableAll(false);
+  if (r.ok) { toast("حفظنا مجلد اللعبة: " + r.folder); await load(); }
+  else if (r.message_ar) { toast(r.message_ar, !r.cancelled); setResult(g.id, r.message_ar, !r.cancelled); }
+}
+
+async function ackCorrupt() {
+  const r = await api("/api/ack-corrupt", {});
+  if (r.ok) { toast("حفظنا السجلّ التالف جانباً. يُنصح بطلب «التحقق من سلامة ملفات اللعبة» من Steam."); load(); }
+}
+
+function resultList(r) {
+  const ul = el("ul");
+  for (const x of (r.results || []).concat(r.skipped || [])) ul.append(el("li", {text: x.message_ar}));
+  return ul;
+}
+
+$("installall").addEventListener("click", async () => {
+  const r = await runJob("/api/install-all", null, {});
+  if (r && (r.results || r.skipped)) {
+    dialog(r.ok ? "ثُبّتت تعريبات ألعابك" : "توقّف التثبيت عند أول مشكلة", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
+  }
+});
+$("restoreall").addEventListener("click", async () => {
+  const ok = await confirmDanger("إزالة كل التعريبات", [
+    "سنزيل كل تعريب ثبّته هذا البرنامج ونُرجع ملفات كل لعبة الأصلية من نسختها الاحتياطية.",
+    "إن كانت لعبة تعمل الآن نتركها ونخبرك، ونكمل مع الباقي. أغلق Steam قبل المتابعة."], "أزل كل التعريبات");
+  if (!ok) return;
+  const r = await runJob("/api/restore-all", null, {});
+  if (r && r.results) dialog(r.ok ? "أُزيلت كل التعريبات" : "لم تُزل كل التعريبات", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
+});
+function openRequest(e) { e.preventDefault(); api("/api/open-page", {url: S ? S.request_url : ""}); }
+$("request").addEventListener("click", openRequest);
+$("refresh").addEventListener("click", () => load({refresh: true}));
+
+/* ---------------------------------------------------------------- search */
+const q = $("q");
+q.addEventListener("input", () => {
+  $("qclear").hidden = !q.value;
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => load(), 160);
+});
+q.addEventListener("keydown", (e) => { if (e.key === "Escape" && q.value) { e.preventDefault(); clearSearch(); } });
+function clearSearch() { q.value = ""; $("qclear").hidden = true; load(); q.focus(); }
+$("qclear").addEventListener("click", clearSearch);
+
+q.focus();
+load();

@@ -1,0 +1,39 @@
+# مكتبة عرّبها — Arrabha Library
+
+## بالعربية
+
+برنامج صغير لويندوز يعرض تعريبات الألعاب المنشورة في فهرس fastkiwi.app، ويجد ألعابك في Steam (أو المجلد الذي
+تحدّده)، ويثبّت التعريب بأمان ويزيله متى شئت:
+
+* يُنزَّل ملف التعريب من GitHub أو fastkiwi.app فقط، ويُتحقق من بصمته (sha256) قبل أي تغيير.
+* قبل الكتابة نحفظ نسخة احتياطية من كل ملف سيُستبدل، ونكتب سجلّاً بكل ما نفعله؛ وإن انقطع التثبيت أرجعنا اللعبة
+  إلى ما كانت عليه عند التشغيل التالي.
+* الإزالة تُرجع ملفات اللعبة الأصلية، ولا تحذف ملفاً تغيّر بعد التثبيت (تخبرك باسمه).
+* لا يعمل التثبيت أو الإزالة وSteam أو اللعبة تعمل.
+* لا يشغّل البرنامج أي ملف نزّله، أبداً.
+
+التشغيل: `python -m arrabha_library` (تفتح نافذة Edge خاصة بالبرنامج).
+
+## English
+
+A small Windows app (Python 3.12 stdlib only) that lists the Arabic translations in the public catalog, finds the
+games via Steam (`HKCU\Software\Valve\Steam` → `libraryfolders.vdf` → `appmanifest_<appid>.acf`) or a folder the
+user picks, and installs / removes them reversibly (verified download, backups, an fsync'd journal, rollback of an
+interrupted install at the next start). Catalog format: [docs/catalog.md](docs/catalog.md).
+
+```
+python -m arrabha_library                 # server on 127.0.0.1 + an Edge --app window (own profile)
+python -m arrabha_library --no-browser --port 8765
+python -m arrabha_library --restore-all [result.json]    # remove every installed translation (uninstaller step)
+python -m pytest -q tests                 # or: python -m unittest discover -s tests
+python tools/demo_server.py <new-folder> [--slow]        # the UI on fake data only
+python tools/build_installer.py [--iss-only]             # Inno Setup per-user installer (needs ISCC.exe)
+```
+
+Env (tests / demos): `ARRABHA_LIBRARY_CATALOG` (URL or file), `ARRABHA_STEAM_LIBS` (os.pathsep-separated library
+roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibrary`), `ARRABHA_LIBRARY_EDGE=none`.
+
+Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `net.py`, `counts.py`, `jobs.py`,
+`server.py`, `launcher.py`, `web/`), `tests/`, `tools/`, `docs/` (catalog format, screenshots in `docs/shots/`).
+
+Fonts: Lalezar and Mada, SIL Open Font License 1.1 (`arrabha_library/web/fonts/OFL-*.txt`).

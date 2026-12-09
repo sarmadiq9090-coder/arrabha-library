@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>مكتبة عرّبها</title>
+<link rel="icon" href="/static/app.ico">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#all">تخطَّ إلى قائمة التعريبات</a>
+<header class="top">
+  <h1 class="brand">مكتبة عرّبها</h1>
+  <div class="search" role="search">
+    <label for="q" class="sr-only">ابحث عن لعبة</label>
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="ابحث بالاسم العربي أو الإنجليزي">
+    <button id="qclear" class="iconbtn" type="button" hidden aria-label="امسح البحث">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="catinfo">
+    <span id="catdate" class="small soft"></span>
+    <button id="refresh" class="ghost" type="button">حدّث الفهرس</button>
+  </div>
+</header>
+
+<div id="banners" class="banners"></div>
+
+<main id="main">
+  <section id="mine" aria-labelledby="mine-h" hidden>
+    <div class="sechead">
+      <h2 id="mine-h">ألعابك المتوافقة</h2>
+      <button id="installall" class="secondary" type="button">ثبّت كل تعريبات ألعابي</button>
+    </div>
+    <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس.</p>
+    <ul id="mine-grid" class="grid" role="list"></ul>
+  </section>
+
+  <section id="all" aria-labelledby="all-h" tabindex="-1">
+    <div class="sechead">
+      <h2 id="all-h">كل التعريبات</h2>
+      <span id="count" class="small soft"></span>
+    </div>
+    <ul id="all-grid" class="grid" role="list"></ul>
+    <div id="empty" class="empty" hidden></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <a id="request" href="https://fastkiwi.app/ar/games/requests/">اطلب تعريب لعبة</a>
+  <button id="restoreall" class="linkish" type="button">أزل كل التعريبات</button>
+  <span class="small soft">الإصدار <span id="ver" dir="ltr"></span></span>
+</footer>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <form method="dialog" class="dlg">
+    <h2 id="dlg-title"></h2>
+    <div id="dlg-body"></div>
+    <div class="dlg-actions" id="dlg-actions"></div>
+  </form>
+</dialog>
+
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

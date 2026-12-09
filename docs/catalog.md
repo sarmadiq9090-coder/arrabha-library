@@ -1,0 +1,102 @@
+# Catalog format (`arabic-games.json`)
+
+The app reads the catalog from `https://fastkiwi.app/data/arabic-games.json` (override: env
+`ARRABHA_LIBRARY_CATALOG`, a URL or a local file path). Order: the network, then the last good copy saved in
+`%LOCALAPPDATA%\ArrabhaLibrary\catalog-cache.json` (the page then shows a warning and «آخر تحديث للفهرس: <date>»).
+Every entry is validated on load; an invalid entry is skipped and the reason is logged. A catalog whose
+`version` is newer than the app supports (1) is refused.
+
+## Schema
+
+| field | type | required | meaning |
+|---|---|---|---|
+| `version` (top) | int | yes | format version; this app supports `1` |
+| `games` (top) | array | yes | the entries below (at most 2000) |
+| `library` (top) | object | no | `{"version": "1.1.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>"}`: when the version (SemVer) is newer than the app's, a banner links to `url`. The app never updates itself. |
+| `id` | string | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique (it names the backup folder) |
+| `name_ar`, `name_en` | string | yes | display names (≤ 200 chars) |
+| `store` | string | yes | `steam`, `gog`, `epic` or `other` |
+| `appid` | digits | steam: yes | Steam app id (`appmanifest_<appid>.acf`) |
+| `build_id` | digits | steam copy: yes | the Steam build the translation was tested on. Another build on the PC: install only after an explicit confirm. |
+| `version` | string | no | translation version; a change offers «تحديث للتعريب متاح» to installed users |
+| `install` | `copy` \| `page` | yes | `copy`: the app installs the zip; `page`: only «افتح الصفحة» |
+| `page` | URL | yes | https page on an allowed host |
+| `note_ar` | string | no | honest note shown on the card (≤ 2000 chars) |
+| `zip_url` | URL | copy: yes | https on an allowed host (see below) |
+| `sha256` | hex64 | copy: yes | sha256 of the zip; anything else is refused |
+| `size` | int | copy: yes | zip size in bytes (download cap = size + 64 KiB) |
+| `removal` | object | copy: yes | `{"delete": [...], "dirs": [...], "restore": [...]}`: plain relative paths. Every file in the zip must be listed in `delete` or `restore`, else the zip is refused. Removal itself is driven by the install journal, not by this list. |
+| `detect` | array | no | relative paths that must exist in a game folder the user picks («حدّد مجلد اللعبة»), e.g. `"CatMailCo.exe"`, `"CatMailCo_Data/"` (trailing `/` = folder). Without it a non-Steam folder cannot be chosen. |
+| `shots` | array | no | up to 10 `{"before": url, "after": url}` images on allowed hosts; the card shows the first `after`, lazily |
+| `quality_ar` | string | no | short badge text (≤ 80 chars) |
+| `toggle_hint` | bool | no | shows «اضغط Alt+T للتبديل بين العربية والإنجليزية» |
+| `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
+
+### Allowed hosts
+
+Exact host names, https only, port 443, no `user@`: `github.com`, `objects.githubusercontent.com`,
+`release-assets.githubusercontent.com`, `fastkiwi.app`. Every redirect hop is checked again.
+`api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
+is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
+
+A **local** catalog file (tests, demos) may give `zip_url` as a plain relative path; it resolves beside the catalog.
+A network or cached catalog never accepts a local path.
+
+### The zip
+
+* Its root is the game's install folder (the folder named by `installdir` in the appmanifest, or the folder the
+  user picked). `Data/strings.txt` in the zip is written to `<game>/Data/strings.txt`.
+* Refused: absolute paths, `..`, drive letters, Windows reserved names (`CON`, `NUL`, `COM1`…), names ending in a
+  dot or a space, `~`, symlinks, encrypted members, duplicate names (case-insensitive), more than 20000 files,
+  more than 8 GiB unpacked, abnormal compression ratios.
+* `اقرأني.txt` at the root is never installed; «نزّل الملف فقط» shows it as the manual steps.
+* Nothing from the zip is ever executed.
+
+## Example
+
+```json
+{
+  "version": 1,
+  "library": {"version": "1.0.0", "url": "https://fastkiwi.app/downloads/"},
+  "games": [
+    {
+      "id": "cat-mail-co",
+      "name_ar": "شركة بريد القطط",
+      "name_en": "Cat Mail Co.",
+      "store": "steam",
+      "appid": "1234560",
+      "build_id": "15012345",
+      "version": "1.0.0",
+      "install": "copy",
+      "zip_url": "https://github.com/sarmadiq9090-coder/arabic-games/releases/download/cat-mail-co-1.0.0/cat-mail-co-ar.zip",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 1048576,
+      "page": "https://fastkiwi.app/game-localizations/cat-mail-co/",
+      "note_ar": "كل نصوص اللعبة والقوائم بالعربية.",
+      "detect": ["CatMailCo.exe", "CatMailCo_Data/"],
+      "shots": [{"before": "https://fastkiwi.app/game-localizations/cat-mail-co/cm-english-menu.jpg",
+                 "after": "https://fastkiwi.app/game-localizations/cat-mail-co/cm-arabic-menu.jpg"}],
+      "quality_ar": "مراجعة بشرية كاملة",
+      "toggle_hint": true,
+      "removal": {
+        "delete": ["BepInEx/plugins/ArabicText.dll", "CatMailCo_Data/StreamingAssets/ar.json"],
+        "dirs": ["BepInEx"],
+        "restore": ["CatMailCo_Data/sharedassets0.assets"]
+      }
+    },
+    {
+      "id": "one-million-coins",
+      "name_ar": "مليون عملة",
+      "name_en": "One Million Coins",
+      "store": "steam",
+      "appid": "2345670",
+      "version": "1.0.0",
+      "install": "page",
+      "page": "https://fastkiwi.app/game-localizations/",
+      "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."
+    }
+  ]
+}
+```
+
+(The `appid`, `build_id`, `sha256` and `size` values above are placeholders.)

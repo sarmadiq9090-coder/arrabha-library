@@ -1,0 +1,123 @@
+r"""A demo of the app on FAKE data only (screenshots, manual tries): a fake Steam library, local translation zips and
+a local catalog in ``<dir>``; never a real game.
+
+    python tools/demo_server.py <dir> [--port N] [--slow] [--start-install ID] [--broken-catalog]
+
+``--slow``: the (local) download reports progress slowly, so a card can be seen mid-install.
+``--start-install ID``: start that install through the API right after the server is up (a page opened then shows it).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+import threading
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+SHOT = "https://fastkiwi.app/game-localizations/cat-mail-co/cm-arabic-menu.jpg"
+GAMES = [
+    # id, appid, folder, game build, catalog build, name_ar, name_en, extra
+    ("cat-mail-co", "999100001", "CatMailCo", "100", "100", "شركة بريد القطط", "Cat Mail Co.",
+     {"shots": [{"before": SHOT, "after": SHOT}], "quality_ar": "مراجعة بشرية كاملة", "toggle_hint": True,
+      "note_ar": "كل نصوص اللعبة والقوائم بالعربية. الخط يدعم التشكيل."}),
+    ("click-the-button", "999100002", "ClickTheButton", "55", "55", "اضغط الزر", "Click The Button",
+     {"note_ar": "تعريب القوائم والحوارات."}),
+    ("prison-architect", "999100003", "PrisonArchitect", "9001", "8800", "مهندس السجون", "Prison Architect",
+     {"quality_ar": "ترجمة آلية مراجَعة", "note_ar": "جُرّب على نسخة أقدم قليلاً من اللعبة."}),
+    ("sardoinky", "999100004", None, "", "12", "ساردوينكي", "Sardoinky", {"note_ar": "يحتاج اللعبة من Steam."}),
+]
+
+
+def make(root: Path) -> dict:
+    if root.exists():
+        if not (root / ".arrabha-library-demo").is_file():
+            raise SystemExit(f"refusing to reuse {root}: not a demo folder made by this tool (pick a new path)")
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    (root / ".arrabha-library-demo").write_text("demo data of tools/demo_server.py\n", encoding="utf-8")
+    lib, cat = root / "lib" / "steamapps", root / "cat"
+    (lib / "common").mkdir(parents=True)
+    cat.mkdir(parents=True)
+    games = []
+    for gid, appid, folder, gbuild, cbuild, ar, en, extra in GAMES:
+        if folder:
+            d = lib / "common" / folder
+            (d / "Data").mkdir(parents=True)
+            (d / f"{folder}.exe").write_bytes(b"MZ demo, never run")
+            (d / "Data" / "strings.txt").write_bytes(b"english")
+            (lib / f"appmanifest_{appid}.acf").write_text(
+                f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"installdir"\t\t"{folder}"\n\t"buildid"\t\t"{gbuild}"\n}}\n',
+                encoding="utf-8")
+        files = {"Data/strings.txt": os.urandom(2 << 20), "Data/ar/font.dat": b"font"}
+        z = cat / f"{gid}.zip"
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:
+            for n, b in files.items():
+                zf.writestr(n, b)
+            zf.writestr("اقرأني.txt", "١. أغلق اللعبة وSteam.\n٢. انسخ مجلد Data إلى مجلد اللعبة.\n٣. شغّل اللعبة.".encode())
+        data = z.read_bytes()
+        games.append({"id": gid, "name_ar": ar, "name_en": en, "store": "steam", "appid": appid, "build_id": cbuild,
+                      "version": "1.2.0", "install": "copy", "zip_url": z.name, "size": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest(),
+                      "page": f"https://fastkiwi.app/game-localizations/{gid}/",
+                      "detect": [f"{folder or 'Sardoinky'}.exe"],
+                      "removal": {"delete": ["Data/ar/font.dat"], "dirs": ["Data/ar"], "restore": ["Data/strings.txt"]},
+                      **extra})
+    games.append({"id": "one-million-coins", "name_ar": "مليون عملة", "name_en": "One Million Coins", "store": "steam",
+                  "appid": "999100005", "version": "1.0.0", "install": "page",
+                  "page": "https://fastkiwi.app/game-localizations/", "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."})
+    (cat / "catalog.json").write_text(json.dumps({"version": 1, "games": games}, ensure_ascii=False, indent=1),
+                                      encoding="utf-8")
+    return {"home": root / "home", "lib": root / "lib", "catalog": cat / "catalog.json"}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("dir")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--slow", action="store_true")
+    ap.add_argument("--start-install")
+    ap.add_argument("--broken-catalog", action="store_true")
+    ap.add_argument("--installed", default="click-the-button", help="install this one before serving ('' = none)")
+    a = ap.parse_args()
+    p = make(Path(a.dir))
+    os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
+                      ARRABHA_LIBRARY_CATALOG=str(p["catalog"]) if not a.broken_catalog else str(p["catalog"]) + ".missing")
+    from arrabha_library import catalog, installer, jobs, server, steam
+    steam.tasklist = lambda: '"explorer.exe","1","Console","1","1 K"\n'      # demo only: nothing "runs"
+    if a.installed and not a.broken_catalog:
+        installer.install(next(g for g in catalog.load()["games"] if g["id"] == a.installed))
+    if a.slow:
+        real = installer._obtain_zip
+
+        def slow(game):
+            jobs.step("download")
+            for i in range(1, 400):
+                jobs.progress(int(game["size"] * i / 400), game["size"])
+                time.sleep(0.1)
+            return real(game)
+        installer._obtain_zip = slow
+    httpd = server.make_server(a.port)
+    print(f"demo: http://127.0.0.1:{a.port}/", flush=True)
+    if a.start_install:
+        def go():
+            time.sleep(0.5)
+            req = urllib.request.Request(f"http://127.0.0.1:{a.port}/api/install",
+                                         data=json.dumps({"id": a.start_install}).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req).read()
+        threading.Thread(target=go, daemon=True).start()
+    httpd.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
