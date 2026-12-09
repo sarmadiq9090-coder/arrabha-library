@@ -16,7 +16,7 @@ JPEG = b"\xff\xd8\xff\xe0" + b"j" * 500
 
 class Settings(LibCase):
     def test_defaults_set_and_validate(self):
-        self.assertEqual(settings.public(), {"theme": "auto", "font": 1, "download_dir": "", "autostart": False,
+        self.assertEqual(settings.public(), {"theme": "auto", "font": 0, "download_dir": "", "autostart": False,
                                              "guide_done": False})
         settings.set_user({"theme": "dark", "font": 2, "guide_done": True})
         self.assertEqual(settings.load()["theme"], "dark")

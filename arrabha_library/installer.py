@@ -201,8 +201,8 @@ def _fsync_copy(src: Path, dst: Path) -> None:
 
 
 # ---------------------------------------------------------------- antivirus: detect, never evade
-AV_AR = ("يبدو أن برنامج الحماية حذف أو منع ملفاً من التعريب ({file}). هذه ملفات تعريب معروفة (BepInEx/XUnity) "
-         "وليست ضارة. يمكنك استرجاعه من سجل الحماية في Windows Security ثم الضغط على «أعد المحاولة».")
+AV_AR = ("يبدو أن برنامج الحماية حذف أو منع ملفاً من التعريب ({file}). قد يظن برنامج الحماية خطأً أن الملف فيروس. "
+         "هذا طبيعي. يمكنك استرجاعه من سجل الحماية في «أمان Windows» ثم الضغط على «أعد المحاولة».")
 RETRY_DELAYS = (0.5, 1.0, 2.0)               # a file locked by a scan: three more tries before failing
 _sleep = time.sleep                          # patched in tests
 WIN_SHARING = (32, 33)                       # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
@@ -612,7 +612,8 @@ def _install(game: dict, confirm_build: bool) -> dict:
         # 2) the journal, durable, before the first change in the game folder
         j = {"format": 1, "id": gid, "state": "installing", "game_dir": str(game_dir), "appid": game.get("appid", ""),
              "source": loc["source"], "build_id": loc["buildid"], "catalog_build_id": game["build_id"], "version": game.get("version", ""),
-             "zip_sha256": game["sha256"], "kind": "installed", "added": added, "replaced": replaced, "dirs": dirs}
+             "zip_sha256": game["sha256"], "kind": "installed", "added": added, "replaced": replaced, "dirs": dirs,
+             "name_ar": game.get("name_ar", ""), "name_en": game.get("name_en", "")}
         _save(j)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -654,7 +655,8 @@ def _install(game: dict, confirm_build: bool) -> dict:
     if not game.get("zip_local"):
         (home() / "downloads" / f"{gid}.zip").unlink(missing_ok=True)
     return {"ok": True, "added": len(added), "replaced": len(replaced),
-            "message_ar": f"ثُبّت التعريب: {len(added)} ملف جديد و{len(replaced)} ملف استُبدل (أصله محفوظ)."}
+            "message_ar": "تم تثبيت التعريب. شغّل اللعبة من Steam كالمعتاد." if loc["source"] == "steam" else
+            "تم تثبيت التعريب. شغّل اللعبة كالمعتاد."}
 
 
 # ---------------------------------------------------------------- undo (rollback of an install, or a removal)

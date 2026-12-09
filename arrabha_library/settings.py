@@ -12,7 +12,7 @@ from .common import LibraryError, home, is_reparse, write_json
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ArrabhaLibrary"
-DEFAULTS = {"theme": "auto", "font": 1, "download_dir": "", "autostart": False, "guide_done": False,
+DEFAULTS = {"theme": "auto", "font": 0, "download_dir": "", "autostart": False, "guide_done": False,
             "seen_versions": None, "last_open": "", "last_background": "", "known_games": None}
 _LOCK = threading.RLock()
 
@@ -33,7 +33,7 @@ def load() -> dict:
     if out["theme"] not in ("auto", "light", "dark"):
         out["theme"] = "auto"
     if out["font"] not in (0, 1, 2):
-        out["font"] = 1
+        out["font"] = 0
     return out
 
 

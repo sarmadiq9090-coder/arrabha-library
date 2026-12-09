@@ -29,11 +29,24 @@ class Job:
         self.cancel = threading.Event()
         self.cancellable = True
         self.started = time.time()
+        self.note = ""                    # e.g. «انقطع الاتصال، نعيد المحاولة…»
+        self.samples: list[tuple[float, int]] = []
+
+    def speed(self) -> tuple[int, int | None]:
+        """(bytes per second over the last ~5 s, seconds left or None)."""
+        s = self.samples
+        if len(s) < 2 or s[-1][0] - s[0][0] < 0.5:
+            return 0, None
+        bps = int((s[-1][1] - s[0][1]) / (s[-1][0] - s[0][0]))
+        if bps <= 0 or not self.total:
+            return max(bps, 0), None
+        return bps, int((self.total - self.got) / bps)
 
     def view(self) -> dict:
+        bps, eta = self.speed() if self.step == "download" else (0, None)
         return {"id": self.id, "kind": self.kind, "game": self.gid, "step": self.step, "got": self.got,
-                "total": self.total, "state": self.state, "result": self.result,
-                "cancellable": self.cancellable and self.state == "running"}
+                "total": self.total, "state": self.state, "result": self.result, "note": self.note,
+                "bps": bps, "eta_s": eta, "cancellable": self.cancellable and self.state == "running"}
 
 
 def current() -> Job | None:
@@ -51,9 +64,19 @@ def step(name: str) -> None:
 def progress(got: int, total: int) -> None:
     j = current()
     if j is not None:
+        now = time.monotonic()
+        if got < j.got:
+            j.samples = []
         j.got, j.total = got, total
+        j.samples = [x for x in j.samples if now - x[0] <= 5.0][-50:] + [(now, got)]
         if j.cancel.is_set() and j.cancellable:
             raise LibraryError(CANCELLED_AR, "cancelled")
+
+
+def note(text: str) -> None:
+    j = current()
+    if j is not None:
+        j.note = text
 
 
 def busy() -> Job | None:

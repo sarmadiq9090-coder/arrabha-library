@@ -38,7 +38,11 @@ GAMES = [
     ("prison-architect", "999100003", "PrisonArchitect", "9001", "8800", "مهندس السجون", "Prison Architect",
      {"quality_ar": "ترجمة آلية مراجَعة", "note_ar": "جُرّب على نسخة أقدم قليلاً من اللعبة."}),
     ("sardoinky", "999100004", None, "", "12", "ساردوينكي", "Sardoinky", {"note_ar": "يحتاج اللعبة من Steam."}),
+    # another mod loader already in the game folder: the warning card
+    ("loader-clash", "999100006", "LoaderClash", "7", "7", "صراع المحمّلات", "Loader Clash",
+     {"note_ar": "في مجلدها MelonLoader من تعديل آخر.", "scope": "menus"}),
 ]
+EPIC = ("epic-demo", "EpicDemoApp", "EpicDemo", "لعبة إيبك التجريبية", "Epic Demo")
 
 
 def make(root: Path) -> dict:
@@ -58,6 +62,8 @@ def make(root: Path) -> dict:
             (d / "Data").mkdir(parents=True)
             (d / f"{folder}.exe").write_bytes(b"MZ demo, never run")
             (d / "Data" / "strings.txt").write_bytes(b"english")
+            if gid == "loader-clash":
+                (d / "MelonLoader").mkdir()
             (lib / f"appmanifest_{appid}.acf").write_text(
                 f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"installdir"\t\t"{folder}"\n\t"buildid"\t\t"{gbuild}"\n}}\n',
                 encoding="utf-8")
@@ -75,6 +81,22 @@ def make(root: Path) -> dict:
                       "detect": [f"{folder or 'Sardoinky'}.exe"],
                       "removal": {"delete": ["Data/ar/font.dat"], "dirs": ["Data/ar"], "restore": ["Data/strings.txt"]},
                       **extra})
+    gid, app, folder, ar, en = EPIC                       # an Epic Games install (fake launcher manifest)
+    d = root / "Epic Games" / folder
+    (d / "Data").mkdir(parents=True)
+    (d / f"{folder}.exe").write_bytes(b"MZ demo, never run")
+    (d / "Data" / "strings.txt").write_bytes(b"english")
+    (root / "epic").mkdir()
+    (root / "epic" / "demo.item").write_text(json.dumps({"AppName": app, "DisplayName": en, "InstallLocation": str(d)}),
+                                             encoding="utf-8")
+    z = cat / f"{gid}.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Data/strings.txt", "عربي".encode())
+    data = z.read_bytes()
+    games.append({"id": gid, "name_ar": ar, "name_en": en, "store": "epic", "epic_app": app, "version": "0.9.0",
+                  "install": "copy", "zip_url": z.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                  "page": "https://fastkiwi.app/game-localizations/", "detect": [f"{folder}.exe"], "translator": "متطوّع",
+                  "removal": {"delete": [], "dirs": [], "restore": ["Data/strings.txt"]}, "note_ar": "من متجر Epic."})
     games.append({"id": "one-million-coins", "name_ar": "مليون عملة", "name_en": "One Million Coins", "store": "steam",
                   "appid": "999100005", "version": "1.0.0", "install": "page",
                   "page": "https://fastkiwi.app/game-localizations/", "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."})
@@ -94,18 +116,27 @@ def main() -> int:
     a = ap.parse_args()
     p = make(Path(a.dir))
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
-                      ARRABHA_LIBRARY_CATALOG=str(p["catalog"]) if not a.broken_catalog else str(p["catalog"]) + ".missing")
+                      ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"))
     from arrabha_library import catalog, installer, jobs, server, steam
     steam.tasklist = lambda: '"explorer.exe","1","Console","1","1 K"\n'      # demo only: nothing "runs"
-    if a.installed and not a.broken_catalog:
+    if a.installed:
         installer.install(next(g for g in catalog.load()["games"] if g["id"] == a.installed))
+    if a.broken_catalog:                 # offline: installed translations still listed from their journals
+        os.environ["ARRABHA_LIBRARY_CATALOG"] = str(p["catalog"]) + ".missing"
     if a.slow:
         real = installer._obtain_zip
 
-        def slow(game):
+        def slow(game):                  # about 3 minutes at a weak-internet speed, with one dropped connection
             jobs.step("download")
-            for i in range(1, 400):
-                jobs.progress(int(game["size"] * i / 400), game["size"])
+            n = 1800
+            for i in range(1, n):
+                if i == n // 4:
+                    jobs.note("انقطع الاتصال، نعيد المحاولة…")
+                    for _ in range(50):
+                        jobs.progress(int(game["size"] * i / n), game["size"])
+                        time.sleep(0.1)
+                    jobs.note("")
+                jobs.progress(int(game["size"] * i / n), game["size"])
                 time.sleep(0.1)
             return real(game)
         installer._obtain_zip = slow

@@ -65,11 +65,12 @@ async function api(path, body) {
 /* ---------------------------------------------------------------- toasts + dialog */
 /* the ONE live region for results: #toasts (top centre, never over the card buttons) */
 function toast(text, bad, action) {
+  placeToasts();
   const t = el("div", {class: "toast" + (bad ? " bad" : "")}, el("p", {text}));
   if (action) t.append(el("button", {type: "button", class: "toast-act", text: action.text, onclick: () => { t.remove(); action.run(); }}));
   t.append(el("button", {type: "button", class: "toast-x", "aria-label": "أغلق التنبيه", text: "×", onclick: () => t.remove()}));
   $("toasts").append(t);
-  let left = action ? 9000 : 5000, timer = null;
+  let left = action ? 10000 : 8000, timer = null;
   const arm = () => { timer = setTimeout(() => t.remove(), left); };
   t.addEventListener("mouseenter", () => clearTimeout(timer));
   t.addEventListener("focusin", () => clearTimeout(timer));
@@ -98,8 +99,9 @@ function restoreFocus(k) {
 }
 
 let lastFocus = null;
-function dialog(title, body, buttons) {
+function dialog(title, body, buttons, opts = {}) {
   const d = $("dlg");
+  if (d.open) d.close();
   lastFocus = focusKey(document.activeElement);
   $("dlg-title").textContent = title;
   const b = $("dlg-body"); b.replaceChildren(...[].concat(body));
@@ -108,9 +110,12 @@ function dialog(title, body, buttons) {
     for (const x of buttons) {
       a.append(el("button", {type: "button", class: x.cls || "ghost", text: x.text, onclick: () => { d.close(); resolve(x.value); }}));
     }
-    d.onclose = () => { resolve(null); restoreFocus(lastFocus); };
-    d.showModal();
-    const first = a.querySelector("button"); if (first) first.focus();
+    d.onclose = () => { resolve(null); b.replaceChildren(); a.replaceChildren(); restoreFocus(lastFocus); };
+    d.showModal();                 // modal: the rest of the page is inert while it is open
+    b.scrollTop = 0; d.scrollTop = 0;
+    const want = opts.focus === "primary" ? a.querySelector(".primary")
+      : opts.focus === "first" ? b.querySelector("input, select, textarea, button, [tabindex]") : null;
+    (want || a.querySelector("button"))?.focus();
   });
 }
 function confirmDanger(title, lines, yes) {
@@ -153,11 +158,13 @@ function render() {
   applySettings(s.settings);
   $("ver").textContent = s.version;
   const wn = (s.whats_new || []).length;
-  $("whatsnew").hidden = !wn;
   $("whatsnew-n").textContent = wn ? String(wn) : "";
+  $("whatsnew-n").hidden = !wn;
+  $("whatsnew").setAttribute("aria-label", wn ? "ما الجديد: " + wn : "ما الجديد: لا جديد الآن");
   $("request").href = safeHttps(s.request_url) || "https://fastkiwi.app/";
   const c = s.catalog;
-  $("catdate").textContent = c.updated ? "آخر تحديث للفهرس: " + c.updated : "";
+  const offline = c.origin === "cache" || (!!c.error_ar);
+  $("catdate").textContent = offline ? "بلا اتصال · آخر تحديث " + (c.updated || "غير معروف") : (c.updated ? "آخر تحديث للفهرس: " + c.updated : "");
   const bs = [];
   if (s.blocked_ar) bs.push({cls: "bad", text: s.blocked_ar,
     button: el("button", {type: "button", class: "primary", text: "فهمت", onclick: ackCorrupt})});
@@ -202,7 +209,7 @@ function render() {
   const empty = $("empty");
   empty.hidden = s.games.length > 0;
   if (!s.games.length) {
-    const link = el("a", {href: "#", text: "اطلب تعريبها", onclick: (e) => { e.preventDefault(); requestGame(s.query); }});
+    const link = el("button", {type: "button", class: "secondary", text: "اطلب تعريب لعبة", onclick: () => requestGame(s.query)});
     empty.replaceChildren(...(s.query
       ? [el("h3", {text: "لا توجد نتائج لـ «" + s.query + "»"}),
          el("p", {}, document.createTextNode("جرّب الاسم الإنجليزي أو جزءاً من الاسم. إن لم تكن اللعبة في الفهرس بعد، "), link, document.createTextNode("."))]
@@ -213,6 +220,14 @@ function render() {
 }
 
 /* ---------------------------------------------------------------- sort, filter, settings */
+function sourceInfo(g) {
+  dialog("المصدر والبصمة: «" + g.name_ar + "»", [
+    el("p", {text: "نتحقق من كل ملف ننزّله بهذه البصمة (SHA-256) قبل أن نلمس اللعبة."}),
+    el("p", {class: "small", text: "رابط الملف:"}), el("pre", {class: "ltr diag", dir: "ltr", text: g.zip_url || "—"}),
+    el("p", {class: "small", text: "البصمة:"}), el("pre", {class: "ltr diag", dir: "ltr", text: g.sha256})],
+    [{text: "حسناً", value: true, cls: "primary"}]);
+}
+
 function sortFilter(games) {
   const scope = $("scope").value, by = $("sort").value;
   const list = games.filter((g) => !scope || g.scope === scope);
@@ -243,7 +258,7 @@ function radioGroup(name, legend, options, value, onPick) {
   const fs = el("fieldset", {class: "radios"}, el("legend", {text: legend}));
   for (const [v, label] of options) {
     const id = "set-" + name + "-" + v;
-    const inp = el("input", {type: "radio", name, id, value: String(v)});
+    const inp = el("input", {type: "radio", name, id, value: String(v), "aria-label": legend + ": " + label});
     inp.checked = String(value) === String(v);
     inp.addEventListener("change", () => onPick(v));
     fs.append(el("label", {for: id}, inp, el("span", {text: label})));
@@ -272,26 +287,30 @@ async function settingsDialog() {
     el("fieldset", {class: "radios"}, el("legend", {text: "التشغيل مع ويندوز"}),
       el("label", {for: "set-auto"}, auto, el("span", {text: "افحص التعريبات الجديدة مرة في اليوم عند تشغيل الحاسوب"})),
       el("p", {class: "small soft", text: "يعمل في الخلفية لحظات ثم يُغلق، ويُظهر تنبيهاً واحداً إن وجد تحديثاً لتعريباتك أو تعريباً جديداً لإحدى ألعابك. لا يغيّر شيئاً في ألعابك."}))],
-    [{text: "تمّ", value: true, cls: "primary"}]);
+    [{text: "تمّ", value: true, cls: "primary"}], {focus: "first"});
 }
 $("settings").addEventListener("click", settingsDialog);
 
 const GUIDE = [
   ["ما «مكتبة عرّبها»؟", "مكان واحد تجد فيه تعريبات ألعابك الجاهزة. نبحث في حاسوبك عن ألعابك ونعرض ما له تعريب منها أولاً."],
   ["كيف أثبّت تعريباً؟", "اضغط «ثبّت التعريب» على بطاقة اللعبة. نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير، وتستطيع الإزالة أو التعطيل متى شئت."],
-  ["إن نبّهك برنامج الحماية", "بعض التعريبات تستعمل أدوات معروفة (BepInEx/XUnity) قد يشتبه بها برنامج الحماية خطأً. لا تُطفئ الحماية أبداً؛ سنخبرك باسم الملف وكيف تسترجعه من سجل الحماية في Windows Security."],
+  ["إن نبّهك برنامج الحماية", "قد يظن برنامج الحماية خطأً أن الملف فيروس. هذا طبيعي. لا تُطفئ الحماية؛ سنخبرك باسم الملف وكيف تسترجعه من «أمان Windows»."],
 ];
 async function guide() {
   for (let i = 0; i < GUIDE.length; i++) {
     const last = i === GUIDE.length - 1;
     const v = await dialog(GUIDE[i][0], [el("p", {text: GUIDE[i][1]}), el("p", {class: "small soft", text: (i + 1) + " من " + GUIDE.length})],
-      [{text: "تخطَّ", value: "skip"}, {text: last ? "ابدأ" : "التالي", value: "next", cls: "primary"}]);
+      [{text: "تخطَّ", value: "skip"}, {text: last ? "ابدأ" : "التالي", value: "next", cls: "primary"}], {focus: "primary"});
     if (v !== "next") break;
   }
   saveSetting({guide_done: true});
 }
 
 function whatsNewDialog() {
+  if (!(S.whats_new || []).length) {
+    dialog("ما الجديد", [el("p", {text: "لا جديد الآن. نخبرك هنا حين يُضاف تعريب جديد أو يُحدَّث تعريب."})], [{text: "حسناً", value: true, cls: "primary"}]);
+    return;
+  }
   const ul = el("ul", {class: "wn"});
   for (const x of S.whats_new || []) {
     ul.append(el("li", {}, el("span", {class: "badge " + (x.kind === "new" ? "compat-ok" : ""), text: x.kind === "new" ? "جديد" : "تحديث"}),
@@ -307,7 +326,13 @@ function shotSrc(g, n, side) { return "/api/shot/" + encodeURIComponent(g.id) + 
 function gallery(g) {
   const track = el("div", {class: "gtrack", tabindex: "0", role: "group", "aria-label": "صور قبل التعريب وبعده، استعمل الأسهم للتنقل"});
   g.shots.forEach((x, n) => {
-    const fig = (side, label) => el("figure", {}, el("img", {src: shotSrc(g, n, side), alt: label + " — " + g.name_ar, decoding: "async"}), el("figcaption", {text: label}));
+    const fig = (side, label) => {
+      const ph = el("p", {class: "gload small soft", text: "تُحمَّل الصورة…"});
+      const img = el("img", {src: shotSrc(g, n, side), alt: label + " — " + g.name_ar, decoding: "async"});
+      img.addEventListener("load", () => ph.remove());
+      img.addEventListener("error", () => { ph.textContent = "تعذّر تحميل الصورة."; img.remove(); });
+      return el("figure", {}, ph, img, el("figcaption", {text: label}));
+    };
     track.append(el("div", {class: "gslide", "aria-label": (n + 1) + " من " + g.shots.length},
       el("div", {class: "gpair"}, fig("before", "قبل"), fig("after", "بعد")),
       x.caption_ar ? el("p", {class: "small", text: x.caption_ar}) : null));
@@ -317,10 +342,13 @@ function gallery(g) {
     if (e.key === "ArrowLeft") { e.preventDefault(); go(-1 * (document.dir === "rtl" ? -1 : 1)); }
     else if (e.key === "ArrowRight") { e.preventDefault(); go(document.dir === "rtl" ? -1 : 1); }
   });
+  const one = g.shots.length < 2;
   const nav = el("div", {class: "gnav"},
-    el("button", {type: "button", class: "ghost", text: "→ السابقة", onclick: () => go(-1)}),
-    el("button", {type: "button", class: "ghost", text: "التالية ←", onclick: () => go(1)}));
-  dialog("قبل التعريب وبعده: «" + g.name_ar + "»", [track, g.shots.length > 1 ? nav : null].filter(Boolean),
+    el("button", {type: "button", class: "ghost", text: "→ السابقة", disabled: one, onclick: () => go(-1)}),
+    el("span", {class: "small soft", text: g.shots.length + (g.shots.length === 1 ? " صورة" : " صور")}),
+    el("button", {type: "button", class: "ghost", text: "التالية ←", disabled: one, onclick: () => go(1)}));
+  const hint = g.toggle_hint ? el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")) : null;
+  dialog("قبل التعريب وبعده: «" + g.name_ar + "»", [track, nav, hint].filter(Boolean),
     [{text: "إغلاق", value: true, cls: "primary"}]);
   document.querySelector("#dlg").classList.add("wide");
   $("dlg").addEventListener("close", () => $("dlg").classList.remove("wide"), {once: true});
@@ -332,8 +360,8 @@ async function requestGame(prefill) {
   const v = await dialog("اطلب تعريب لعبة", [
     el("p", {text: "اكتب اسم اللعبة التي تريد تعريبها. نجمع الطلبات ونعرّب الأكثر طلباً أولاً."}),
     el("label", {for: "req-name", text: "اسم اللعبة"}), inp,
-    el("p", {class: "small soft", text: "إن كان لديك حساب GitHub فاضغط «افتح الطلب على GitHub» وستجد الطلب مكتوباً جاهزاً. وإن لم يكن لديك فانسخ نص الطلب وأرسله لنا من صفحة الموقع."})],
-    [{text: "إلغاء", value: null}, {text: "انسخ نص الطلب", value: "copy"}, {text: "افتح الطلب على GitHub", value: "open", cls: "primary"}]);
+    el("p", {class: "small soft", text: "«افتح الطلب» يفتح موقعنا (صفحة الطلبات على GitHub) والطلب مكتوب جاهزاً؛ يلزمه حساب GitHub مجاني. أو انسخ نص الطلب وأرسله لنا بأي طريقة."})],
+    [{text: "إلغاء", value: null}, {text: "انسخ نص الطلب", value: "copy"}, {text: "افتح الطلب (يفتح موقعنا)", value: "open", cls: "primary"}], {focus: "first"});
   if (!v) return;
   const name = inp.value.trim();
   if (name.length < 2) { toast("اكتب اسم اللعبة أولاً.", true); return; }
@@ -432,8 +460,21 @@ function card(g, grid) {
       ? "إن أعدت التثبيت على نسخة اللعبة الجديدة فقد لا يعمل التعريب كما جُرّب. أفهم ذلك."
       : "نسخة اللعبة عندك (" + st.game_build + ") تختلف عن النسخة التي جُرّب عليها التعريب (" + st.catalog_build + "). أفهم ذلك وأريد " + (updDiffers ? "التحديث." : "التثبيت.");
     body.append(el("div", {class: "confirm"}, confirmBox, el("label", {for: id, text: txt})));
+    if (st.state !== "game_updated") body.append(el("p", {class: "small soft", text: "معنى ذلك: تحدّثت اللعبة بعد أن جرّبنا التعريب عليها. غالباً يعمل كما هو، وإن لم يعمل تزيله بضغطة واحدة وتعود اللعبة كما كانت."}));
+  }
+  if (["ready", "build_differs"].includes(st.state) && g.removal) {
+    const restore = new Set((g.removal.restore || []).map((x) => x.toLowerCase()));
+    const ul = el("ul", {class: "files ltr", dir: "ltr"});
+    for (const f of g.removal.delete || []) ul.append(el("li", {text: f + "  (+)"}));
+    for (const f of g.removal.restore || []) ul.append(el("li", {text: f + "  (↻)"}));
+    const n = (g.removal.delete || []).length + restore.size;
+    if (n) body.append(el("details", {class: "issues"}, el("summary", {text: "الملفات التي ستُضاف أو تُستبدل (" + n + ")"}),
+      el("p", {class: "small soft", text: "(+) ملف جديد، (↻) ملف للعبة نحفظ أصله قبل استبداله."}), ul));
   }
   body.append(el("div", {class: "progress", "data-progress": g.id, hidden: true}));
+  const dn = DONE[g.id];
+  if (dn) body.append(el("div", {class: "dlnote"}, el("p", {class: "small"}, document.createTextNode("حفظنا الملف في: "), el("bdi", {dir: "ltr", text: dn})),
+    el("button", {type: "button", class: "secondary", "data-act": "openfolder", text: "افتح المجلد", onclick: () => api("/api/open-download-folder", {id: g.id}).then(okOrToast)})));
 
   const acts = actionsFor(g, st, () => CONFIRMED.has(g.id));
   const row = el("div", {class: "actions"});
@@ -450,6 +491,8 @@ function card(g, grid) {
       sync();
     }
   }
+  acts.more = acts.more.filter((x) => !x.hidden);
+  if (g.sha256 && g.install === "copy") acts.more.push({text: "المصدر والبصمة", act: "source", run: () => sourceInfo(g)});
   if (acts.more.length) row.append(moreMenu(g, acts.more));
   body.append(row);
   if (why) body.append(why);
@@ -464,6 +507,7 @@ function actionsFor(g, st, confirmed) {
   const dl = {text: "نزّل الملف فقط", run: () => downloadOnly(g)};
   const dlTo = {text: "نزّل الملف إلى مجلد أختاره", run: () => downloadOnly(g, true)};
   if (g.install === "page") return {primary: page, more: []};
+  if (g.offline) { dl.hidden = true; dlTo.hidden = true; }
   const install = {text: "ثبّت التعريب", run: () => runJob("/api/install", g, {confirm_build: confirmed()})};
   const remove = {text: "أزل التعريب", danger: true, run: () => removeOne(g)};
   const verify = {text: "افحص التعريب", run: () => verifyOne(g)};
@@ -534,7 +578,8 @@ function moreMenu(g, items) {
   const close = (focusBtn) => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); if (focusBtn) btn.focus(); };
   for (const it of items) {
     if (it.disabled) {
-      menu.append(el("button", {type: "button", role: "menuitem", "aria-disabled": "true", class: "off"},
+      menu.append(el("button", {type: "button", role: "menuitem", "aria-disabled": "true", class: "off",
+        onclick: () => { close(true); toast(it.text + ": " + it.disabled + ".", true); }},
         el("span", {text: it.text}), el("small", {text: it.disabled})));
       continue;
     }
@@ -563,6 +608,7 @@ document.addEventListener("click", (e) => {
 });
 
 function okOrToast(r) { if (r && r.ok === false && r.message_ar) toast(r.message_ar, true); }
+const DONE = {};            // gid -> path of its last «نزّل الملف فقط» (lasting «افتح المجلد» on the card)
 const NOTICE = {};          // gid -> {text, retry}: an antivirus event stays on its card until acted on
 const CONFIRMED = new Set();   // cards whose version-mismatch box is ticked
 function avNotice(g, text, retry) {
@@ -600,8 +646,10 @@ function progressView(j) {
   }
   const pct = j.total ? Math.min(100, Math.round(j.got * 100 / j.total)) : null;
   const downloading = j.step === "download" && j.total;
+  const stepText = STEP_AR[j.step] ? "جارٍ: " + STEP_AR[j.step] : "جارٍ العمل";
   const bar = el("div", {class: "bar" + (downloading ? "" : " indet"), role: "progressbar", "aria-label": "التقدّم",
-    "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": downloading ? String(pct) : null});
+    "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": downloading ? String(pct) : null,
+    "aria-valuetext": downloading ? "نُزّل " + pct + " بالمئة" : stepText});
   const fill = el("span");
   if (downloading) fill.style.width = pct + "%";
   bar.append(fill);
@@ -611,9 +659,15 @@ function progressView(j) {
     const num = (n) => (n / 1048576).toFixed(1);
     line.append(el("span", {}, el("bdi", {dir: "ltr", class: "pct", text: pct + "%"}),
       document.createTextNode(" نُزّل " + num(j.got) + " من " + num(j.total) + " ميغابايت")));
+    if (j.bps > 0) {
+      const sp = j.bps >= 1048576 ? (j.bps / 1048576).toFixed(1) + " ميغابايت/ث" : Math.round(j.bps / 1024) + " كيلوبايت/ث";
+      const eta = j.eta_s == null ? "" : j.eta_s < 60 ? " · باقٍ أقل من دقيقة" : " · باقٍ نحو " + Math.ceil(j.eta_s / 60) + " دقيقة";
+      line.append(el("span", {class: "speed"}, el("bdi", {dir: "rtl", text: sp + eta})));
+    }
   } else {
     line.append(el("span", {text: STEP_AR[j.step] ? "جارٍ: " + STEP_AR[j.step] + "…" : "جارٍ العمل…"}));
   }
+  if (j.note) box.append(el("p", {class: "pnote", text: j.note}));
   if (j.cancellable && j.step === "download") {
     line.append(el("button", {type: "button", class: "ghost", text: "ألغِ التنزيل", onclick: () => api("/api/cancel", {job: j.id})}));
   }
@@ -659,7 +713,7 @@ async function removeOne(g) {
 
 async function playEnglish(g) {
   const ok = await dialog("العب بالإنجليزية هذه المرة", [
-    el("p", {text: "سنعطّل التعريب ونشغّل «" + g.name_ar + "» من Steam بلغتها الأصلية. حين تغلق اللعبة نعيد تفعيل التعريب تلقائياً."}),
+    el("p", {text: "سنشغّل «" + g.name_ar + "» الآن بالإنجليزية. حين تغلق اللعبة يعود التعريب العربي وحده، دون أن تفعل شيئاً."}),
     el("p", {class: "small soft", text: "إن أغلقت المكتبة قبل ذلك، نعيد التفعيل عند فتحها في المرة القادمة."})],
     [{text: "إلغاء", value: false}, {text: "شغّل بالإنجليزية", value: true, cls: "primary"}]);
   if (!ok) return;
@@ -734,8 +788,9 @@ async function verifyOne(g) {
   if (r.antivirus) { avNotice(g, r.antivirus_ar, () => runJob("/api/repair", g)); return; }
   if (!r.ok && r.repairable) {
     const fix = await dialog("نتيجة فحص «" + g.name_ar + "»", [el("p", {text: r.message_ar}),
-      el("p", {class: "small soft", text: "«أصلح» ينزّل التعريب من جديد ويتحقق منه، ثم يعيد كتابة الملفات الناقصة أو المتغيّرة فقط."})],
-      [{text: "لاحقاً", value: false}, {text: "أصلح", value: true, cls: "primary"}]);
+      el("p", {class: "small soft", text: "«أعد التثبيت» ينزّل التعريب من جديد ويتحقق منه، ثم يعيد كتابة الملفات الناقصة أو المتغيّرة فقط."})],
+      [{text: "لاحقاً", value: false}, {text: "أزل التعريب", value: "remove"}, {text: "أعد التثبيت", value: true, cls: "primary"}]);
+    if (fix === "remove") { removeOne(g); return; }
     if (fix) runJob("/api/repair", g);
   } else {
     toast(r.message_ar, !r.ok);
@@ -745,6 +800,8 @@ async function verifyOne(g) {
 async function downloadOnly(g, choose) {
   const r = await runJob("/api/download", g, {choose: !!choose});
   if (!r || r._bad || !r.path) return;
+  DONE[g.id] = r.path;
+  render();
   const body = [el("p", {text: "حفظنا الملف هنا:"}), el("pre", {class: "ltr", dir: "ltr", text: r.path})];
   if (r.readme_ar) body.push(el("p", {text: "خطوات التثبيت اليدوي:"}), el("pre", {text: r.readme_ar}));
   dialog("نُزّل ملف «" + g.name_ar + "»", body, [{text: "حسناً", value: true, cls: "primary"}]);
@@ -752,7 +809,17 @@ async function downloadOnly(g, choose) {
 
 async function chooseFolder(g) {
   disableAll(true);
-  const r = await api("/api/choose-folder", {id: g.id});
+  const call = api("/api/choose-folder", {id: g.id});
+  const inp = el("input", {type: "text", id: "paste-path", dir: "ltr", autocomplete: "off", placeholder: "D:\\Games\\MyGame"});
+  let pasted = null;
+  const note = dialog("نافذة اختيار المجلد مفتوحة", [
+    el("p", {text: "فتحنا نافذة ويندوز لاختيار مجلد اللعبة؛ قد تكون خلف هذه النافذة. اختر المجلد هناك."}),
+    el("label", {for: "paste-path", text: "أو الصق مسار المجلد هنا:"}), inp],
+    [{text: "استعمل هذا المسار", value: "paste", cls: "primary"}], {focus: "first"}).then((v) => { if (v === "paste") pasted = inp.value.trim(); });
+  let r = await call;
+  if ($("dlg").open && $("dlg-title").textContent === "نافذة اختيار المجلد مفتوحة") $("dlg").close();
+  await note;
+  if (pasted) r = await api("/api/set-folder", {id: g.id, path: pasted});
   await load({quiet: true});
   if (r.ok) toast("حفظنا مجلد اللعبة: " + r.folder);
   else if (r.message_ar) toast(r.message_ar, !r.cancelled);
@@ -784,7 +851,26 @@ $("restoreall").addEventListener("click", async () => {
   if (r && r.results) dialog(r.ok ? "أُزيلت كل التعريبات" : "لم تُزل كل التعريبات", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
 });
 $("request").addEventListener("click", (e) => { e.preventDefault(); requestGame(""); });
-$("refresh").addEventListener("click", () => load({refresh: true}));
+$("request-top").addEventListener("click", () => requestGame($("q").value.trim()));
+/* toasts sit just under the header: never over the search box */
+function placeToasts() {
+  const top = document.querySelector(".top");
+  document.documentElement.style.setProperty("--toast-top", Math.max(8, top.getBoundingClientRect().bottom + 8) + "px");
+}
+new ResizeObserver(placeToasts).observe(document.querySelector(".top"));
+addEventListener("resize", placeToasts);
+placeToasts();
+$("refresh").addEventListener("click", async () => {
+  const b = $("refresh");
+  if (b.disabled) return;
+  const sig = (st) => JSON.stringify((st && st.games || []).map((g) => [g.id, g.version]));
+  const before = sig(S);
+  b.disabled = true; b.classList.add("spin"); b.setAttribute("aria-busy", "true");
+  try { await load({refresh: true, quiet: true}); } finally { b.disabled = false; b.classList.remove("spin"); b.removeAttribute("aria-busy"); }
+  const t = new Date().toLocaleTimeString("ar-EG-u-nu-latn", {hour: "2-digit", minute: "2-digit"});
+  if (!S || S.catalog.error_ar || S.catalog.origin === "cache") toast("تعذّر تحديث الفهرس (" + t + "). نعرض آخر نسخة محفوظة.", true);
+  else toast((sig(S) === before ? "الفهرس محدَّث، لا تغيير (" : "حُدّث الفهرس (") + t + ").");
+});
 $("diag").addEventListener("click", diagnosticsFlow);
 $("quit").addEventListener("click", async () => {
   const r = await api("/api/quit", {});

@@ -67,7 +67,9 @@ class FetchFile(LibCase):
         finally:
             jobs._local.job = None
         self.assertEqual(c.exception.code, "cancelled")
-        self.assertEqual(list((self.root / "dl").iterdir()), [])
+        # a cancel keeps the part and its sidecar: the next try resumes (weak internet)
+        self.assertEqual(sorted(p.name for p in (self.root / "dl").iterdir() if not p.name.endswith(".part")
+                                and not p.name.endswith(".part.json")), [])
 
     def test_host_checked_before_any_request(self):
         with mock.patch("urllib.request.OpenerDirector.open") as op:

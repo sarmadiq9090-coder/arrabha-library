@@ -6,6 +6,7 @@ import http.client
 import json
 import logging
 import re
+import time
 import os
 import urllib.error
 import urllib.request
@@ -125,7 +126,38 @@ def _sidecar(part: Path) -> Path:
     return part.with_name(part.name + ".json")
 
 
+RETRY_DELAYS = (2.0, 5.0, 10.0)            # a dropped connection: 3 more tries, resuming from the part
+_sleep = time.sleep
+RETRY_AR = "انقطع الاتصال، نعيد المحاولة…"
+
+
 def fetch_file(url: str, dest: Path, cap: int, sha256: str) -> Path:
+    """:func:`fetch_once` with automatic retries (backoff) after a dropped connection; each retry resumes."""
+    for n, delay in enumerate((*RETRY_DELAYS, None)):
+        try:
+            p = fetch_once(url, dest, cap, sha256)
+            jobs.note("")
+            return p
+        except LibraryError as e:
+            if e.code != "network" or delay is None:
+                jobs.note("")
+                raise
+            log.warning("download of %s dropped (%s); retry %d in %.0f s", url, e.detail if hasattr(e, "detail") else e,
+                        n + 1, delay)
+            jobs.note(RETRY_AR)
+            for _ in range(int(delay * 10)):          # a cancel during the wait still works
+                jobs.progress(*_part_progress(dest, cap))
+                _sleep(0.1)
+    raise LibraryError("تعذّر التنزيل.", "network")
+
+
+def _part_progress(dest: Path, cap: int) -> tuple[int, int]:
+    j = jobs.current()
+    got = j.got if j else 0
+    return got, (j.total if j and j.total else cap)
+
+
+def fetch_once(url: str, dest: Path, cap: int, sha256: str) -> Path:
     """Download ``url`` to ``dest`` + '.part'; renamed to ``dest`` only when the sha256 of the WHOLE file matches.
     A '.part' left by a cut connection is resumed with a Range request when its sidecar names the same url and
     sha256 (a 200 answer: the server ignored the range, start again). A finished file that does not match is
@@ -180,7 +212,7 @@ def fetch_file(url: str, dest: Path, cap: int, sha256: str) -> Path:
             side.unlink(missing_ok=True)
             return dest
         except LibraryError as e:
-            if e.code not in ("network", "http"):
+            if e.code not in ("network", "http", "cancelled"):   # a cancel keeps the part: the next try resumes
                 part.unlink(missing_ok=True)
                 side.unlink(missing_ok=True)
             raise

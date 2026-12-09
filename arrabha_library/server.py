@@ -57,8 +57,20 @@ class State:
                 if n is not None:
                     self.counts[g["id"]] = n
 
+    def games(self) -> list[dict]:
+        """The catalog's games, plus installed translations the catalog does not list (offline, or removed from
+        the catalog): built from their journals so disable / enable / remove / play still work."""
+        cat = self.catalog()["games"]
+        ids = {g["id"] for g in cat}
+        extra = []
+        good, _bad = installer.scan_journals()
+        for gid, j in sorted(good.items()):
+            if gid not in ids:
+                extra.append(_from_journal(j))
+        return cat + extra
+
     def game(self, gid) -> dict:
-        for g in self.catalog()["games"]:
+        for g in self.games():
             if g["id"] == gid:
                 return g
         raise LibraryError("لم نجد هذه اللعبة في الفهرس. حدّث الصفحة.", "unknown_game")
@@ -81,6 +93,7 @@ class State:
 STATE = State()
 INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
 QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
+DOWNLOADED: dict[str, str] = {}          # gid -> the path of its last saved zip («افتح المجلد» on the card)
 TOKEN = secrets.token_urlsafe(24)        # per run; the window gets it in the URL fragment, every /api/* call sends it
 TOKEN_HEADER = "X-Arrabha-Token"
 
@@ -141,11 +154,22 @@ def pick_folder(title: str) -> str:
         return ""
 
 
+def _from_journal(j: dict) -> dict:
+    steam_game = j.get("source", "steam") == "steam" and str(j.get("appid", "")).isdigit()
+    return {"id": j["id"], "name_ar": j.get("name_ar") or j["id"], "name_en": j.get("name_en") or "",
+            "store": "steam" if steam_game else "other", "appid": str(j.get("appid", "") or ""),
+            "install": "copy", "version": j.get("version", ""), "page": catalog.REQUEST_URL.rsplit("/games/", 1)[0] + "/",
+            "note_ar": "", "detect": [], "shots": [], "sha256": j.get("zip_sha256", ""), "size": 0,
+            "removal": {"delete": [], "dirs": [], "restore": []}, "build_id": j.get("catalog_build_id", ""),
+            "tested_builds": [], "offline": True}
+
+
 def _card(g: dict) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
-                                 "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct")}
+                                 "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
+                                 "zip_url", "sha256", "offline")}
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
     out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
@@ -161,7 +185,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
     cat = STATE.catalog(refresh)
     if STATE.whats_new is None and cat["games"] and not cat.get("stale"):
         STATE.whats_new = news.open_app(cat["games"])
-    games = [g for g in cat["games"] if catalog.matches(g, q)]
+    games = [g for g in STATE.games() if catalog.matches(g, q)]
     bad = installer.corrupt_journals()
     j = jobs.busy()
     return {"version": VERSION, "query": q,
@@ -227,7 +251,12 @@ def api_post(path: str, body: dict) -> dict:
             if not folder:
                 return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
         folder = folder or settings.load()["download_dir"] or None
-        return _job("download", gid, lambda: installer.download_only(g, folder))
+
+        def dl():
+            r = installer.download_only(g, folder)
+            DOWNLOADED[gid] = r["path"]
+            return r
+        return _job("download", gid, dl)
     if path in ("/api/choose-folder", "/api/set-folder"):
         g = STATE.game(gid)
         folder = str(body.get("path", "")) if path == "/api/set-folder" else pick_folder("اختر مجلد اللعبة")
@@ -273,6 +302,12 @@ def api_post(path: str, body: dict) -> dict:
         if not d or not Path(d).is_dir():
             raise LibraryError("لم نحفظ ملف تشخيص بعد.", "no_file")
         open_external(str(d))
+        return {"ok": True}
+    if path == "/api/open-download-folder":             # the folder of this game's last «نزّل الملف فقط»
+        p = DOWNLOADED.get(gid)
+        if not p or not Path(p).parent.is_dir():
+            raise LibraryError("لم نجد الملف المنزّل.", "no_file")
+        open_external(str(Path(p).parent))
         return {"ok": True}
     if path == "/api/settings":
         return {"ok": True, "settings": settings.set_user(body)}

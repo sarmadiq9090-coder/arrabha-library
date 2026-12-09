@@ -159,7 +159,7 @@ dialog::backdrop{background:var(--shade)}
 .dlg-actions{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:flex-start}
 
 /* toasts */
-.toasts{position:fixed;top:var(--s3);left:50%;transform:translateX(-50%);z-index:30;display:grid;gap:var(--s2);width:max-content;max-width:min(32rem,calc(100vw - 2rem))}
+.toasts{position:fixed;top:var(--toast-top,5rem);left:50%;transform:translateX(-50%);z-index:30;display:grid;gap:var(--s2);width:max-content;max-width:min(32rem,calc(100vw - 2rem))}
 .toast{display:flex;gap:var(--s2);align-items:flex-start;padding:var(--s3) var(--s4);border-radius:var(--r-m);background:var(--forest);color:var(--on-forest);
   box-shadow:0 8px 24px rgba(0,0,0,.25);animation:in .18s ease-out}
 .toast.bad{background:var(--bad);color:var(--card)}
@@ -225,3 +225,22 @@ dialog.wide{width:min(56rem,calc(100vw - 2rem))}
 .gnav{display:flex;justify-content:space-between;margin-top:var(--s2)}
 .banner.news{border-inline-start-color:var(--lime)}
 @media (max-width:760px){.gpair{grid-template-columns:1fr}}
+
+.top{grid-template-columns:auto minmax(14rem,32rem) auto auto}
+.reqbtn{white-space:nowrap}
+@media (max-width:980px){.top{grid-template-columns:1fr auto}.search{grid-column:1/-1;grid-row:2}}
+#refresh.spin::before{content:"";display:inline-block;width:.9em;height:.9em;margin-inline-end:.4em;border:2px solid currentColor;
+  border-inline-end-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-.1em}
+@keyframes spin{to{transform:rotate(360deg)}}
+.dlnote{display:grid;gap:var(--s2);background:var(--ok-bg);color:var(--ink);padding:var(--s2) var(--s3);border-radius:var(--r-s)}
+.dlnote p{margin:0;word-break:break-all}
+.files{margin:var(--s1) 0;padding-inline-start:1.2rem;font-family:Consolas,"Cascadia Mono",monospace;font-size:.8rem;max-height:10rem;overflow:auto}
+.pnote{margin:0;font-weight:700;color:var(--ink);background:var(--sun);color:var(--on-sun);padding:var(--s1) var(--s2);border-radius:var(--r-s)}
+.speed{white-space:nowrap}
+.gload{margin:0;text-align:center;padding:var(--s4) 0}
+.gnav{align-items:center}
+/* radios / checkboxes: a visible ring in both themes (≥ 3:1 against the card) */
+input[type=radio],input[type=checkbox]{accent-color:var(--forest);width:1.15rem;height:1.15rem;flex:none}
+input[type=radio]:not(:checked),input[type=checkbox]:not(:checked){appearance:none;border:2px solid var(--line);background:var(--card);border-radius:50%}
+input[type=checkbox]:not(:checked){border-radius:4px}
+#paste-path{font:inherit;width:100%;padding:var(--s2);border:2px solid var(--line);border-radius:var(--r-s);background:var(--paper);color:var(--ink);margin:var(--s1) 0}

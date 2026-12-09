@@ -21,10 +21,12 @@
     </button>
     <span id="count" class="count small soft"></span>
   </div>
+  <button id="request-top" class="secondary reqbtn" type="button" aria-describedby="request-top-why">اطلب تعريب لعبة
+    <span id="request-top-why" class="sr-only">يفتح نافذة تكتب فيها اسم اللعبة ثم يفتح موقعنا</span></button>
   <div class="catinfo">
     <span id="catdate" class="small soft"></span>
     <button id="refresh" class="ghost" type="button">حدّث الفهرس</button>
-    <button id="whatsnew" class="ghost" type="button" hidden>ما الجديد <span id="whatsnew-n" class="pillcount"></span></button>
+    <button id="whatsnew" class="ghost" type="button">ما الجديد <span id="whatsnew-n" class="pillcount" hidden></span></button>
     <button id="settings" class="ghost" type="button">الإعدادات</button>
   </div>
 </header>
@@ -55,7 +57,7 @@
         <span id="installall-why" class="why" hidden></span>
       </span>
     </div>
-    <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس.</p>
+    <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس. «ثبّت كل تعريبات ألعابي» يثبّت التعريب لكل لعبة جاهزة هنا، واحدة بعد الأخرى، ويتوقف عند أول مشكلة ليخبرك.</p>
     <ul id="mine-grid" class="grid" role="list"></ul>
   </section>
 
@@ -76,7 +78,7 @@
   <button id="quit" class="ghost" type="button">أغلق البرنامج</button>
 </footer>
 
-<dialog id="dlg" aria-labelledby="dlg-title">
+<dialog id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
   <form method="dialog" class="dlg">
     <h2 id="dlg-title"></h2>
     <div id="dlg-body"></div>

@@ -184,7 +184,7 @@ class Resume(LibCase):
                 if self.tell() > 120000:
                     raise OSError("connection reset")
                 return b
-        with mock.patch.object(net, "_open", return_value=Cut(self.data, 200)):
+        with mock.patch.object(net, "_open", side_effect=lambda *a, **k: Cut(self.data, 200)):
             with self.assertRaises(LibraryError) as c:
                 net.fetch_file(self.URL, self.dest, len(self.data) + 10, self.sha)
         self.assertEqual(c.exception.code, "network")
@@ -204,7 +204,7 @@ class ResumeThroughInstall(LibCase):
                 if self.tell() >= half:
                     raise OSError("connection reset")
                 return super().read(min(n if n > 0 else half, half - self.tell()))
-        with mock.patch.object(net, "_open", return_value=Cut(data)):
+        with mock.patch.object(net, "_open", side_effect=lambda *a, **k: Cut(data)):
             with self.assertRaises(LibraryError):
                 installer.install(g)
         with mock.patch.object(net, "_open", return_value=FakeResp(

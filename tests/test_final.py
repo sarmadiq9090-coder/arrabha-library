@@ -184,7 +184,8 @@ class Antivirus(LibCase):
         self.assertEqual(self.slept, [0.5, 1.0, 2.0])
         self.assertEqual(c.exception.code, "antivirus")
         self.assertIn("new.txt", c.exception.ar)
-        self.assertIn("Windows Security", c.exception.ar)
+        self.assertIn("أمان Windows", c.exception.ar)
+        self.assertNotIn("BepInEx", c.exception.ar)
         self.assertNotIn("أوقف", c.exception.ar)                             # never «turn protection off»
         self.assertEqual(tree(self.game_dir), before)                        # rolled back
         self.assertIsNone(installer.load_journal("fake-game"))

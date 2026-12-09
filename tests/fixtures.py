@@ -63,7 +63,8 @@ class LibCase(unittest.TestCase):
         self.patches = [mock.patch("arrabha_library.stores.gog_registry", side_effect=lambda: self.gog),
                         mock.patch("arrabha_library.settings.run_key_set", side_effect=AssertionError("real Run key")),
                         mock.patch("arrabha_library.settings.run_key_delete", side_effect=AssertionError("real Run key")),
-                        mock.patch("arrabha_library.news.notify", side_effect=AssertionError("real notification"))]
+                        mock.patch("arrabha_library.news.notify", side_effect=AssertionError("real notification")),
+                        mock.patch("arrabha_library.net._sleep", lambda s: None)]
         for p in self.patches:
             p.start()
         self.tasks = NOT_RUNNING
