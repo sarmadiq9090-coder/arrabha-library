@@ -1,0 +1,268 @@
+"""The public catalog of Arabic translations (schema: docs/catalog.md). Network first, then the last good copy."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+from . import VERSION, net
+from .common import LibraryError, fold, home, path_form, write_json
+
+log = logging.getLogger("arrabha_library")
+
+DEFAULT_URL = "https://fastkiwi.app/data/arabic-games.json"
+DEFAULT_REPORT_URL = "https://github.com/sarmadiq9090-coder/sarmadiq9090-coder.github.io/issues/new"
+REQUEST_URL = "https://fastkiwi.app/ar/games/requests/"
+SUPPORTED_VERSION = 1
+MAX_CATALOG = 2 << 20            # 2 MiB
+MAX_GAMES = 2000
+MAX_ZIP = 4 << 30                # 4 GiB
+_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_DIGITS = re.compile(r"^[0-9]{1,20}$")
+_HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
+_SEMVER = re.compile(r"^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$")
+STORES = ("steam", "gog", "epic", "other")
+
+NEWER_AR = "الفهرس أحدث من هذا الإصدار من البرنامج. ثبّت آخر إصدار من «مكتبة عرّبها»."
+BROKEN_AR = "الفهرس تالف أو ليس بالصيغة المتوقعة."
+UNAVAILABLE_AR = "تعذّر تحميل فهرس الترجمات الآن، ولا توجد نسخة سابقة محفوظة. حاول لاحقاً."
+
+
+def source() -> str:
+    return os.environ.get("ARRABHA_LIBRARY_CATALOG") or DEFAULT_URL
+
+
+def cache_path() -> Path:
+    return home() / "catalog-cache.json"
+
+
+def _str(v, n=300) -> bool:
+    return isinstance(v, str) and 0 < len(v.strip()) <= n
+
+
+def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, str]:
+    """(clean entry, '') or (None, English reason)."""
+    if not isinstance(g, dict):
+        return None, "not an object"
+    gid = g.get("id")
+    if not isinstance(gid, str) or not _ID.match(gid):
+        return None, "bad id"
+    for k in ("name_ar", "name_en"):
+        if not _str(g.get(k), 200):
+            return None, f"bad {k}"
+    store = g.get("store")
+    if store not in STORES:
+        return None, "store must be one of " + "/".join(STORES)
+    appid = str(g.get("appid", "") or "")
+    if store == "steam" and (not _DIGITS.match(appid) or len(appid) > 10):
+        return None, "bad appid"
+    if appid and not _DIGITS.match(appid):
+        return None, "bad appid"
+    detect = g.get("detect", [])
+    if not isinstance(detect, list) or len(detect) > 50 or \
+            any(not isinstance(x, str) or path_form(x.rstrip("/")) for x in detect):
+        return None, "bad detect"
+    inst = g.get("install")
+    if inst not in ("copy", "page"):
+        return None, "install must be copy or page"
+    page = g.get("page")
+    if not net.allowed_url(page):
+        return None, "page must be an https link on an allowed host"
+    version = g.get("version", "")
+    if not isinstance(version, str) or len(version) > 40:
+        return None, "bad version"
+    note = g.get("note_ar", "")
+    if not isinstance(note, str) or len(note) > 2000:
+        return None, "bad note_ar"
+    out = {"id": gid, "name_ar": g["name_ar"].strip(), "name_en": g["name_en"].strip(), "store": store,
+           "appid": appid, "version": version, "install": inst, "page": page, "note_ar": note,
+           "detect": [x.replace("\\", "/") for x in detect]}
+    shots = g.get("shots", [])
+    if not isinstance(shots, list) or len(shots) > 10 or any(
+            not isinstance(s, dict) or not all(net.allowed_url(s.get(k)) for k in ("before", "after")) for s in shots):
+        return None, "bad shots (https images on allowed hosts only)"
+    out["shots"] = [{"before": s["before"], "after": s["after"]} for s in shots]
+    q = g.get("quality_ar", "")
+    if not isinstance(q, str) or len(q) > 80:
+        return None, "bad quality_ar"
+    out["quality_ar"] = q
+    th = g.get("toggle_hint", False)
+    if not isinstance(th, bool):
+        return None, "bad toggle_hint"
+    out["toggle_hint"] = th
+    rep = g.get("report_url", DEFAULT_REPORT_URL)
+    if not net.allowed_url(rep) or urlsplit(rep).hostname != "github.com" or not urlsplit(rep).path.endswith(
+            "/issues/new") or urlsplit(rep).query:
+        return None, "report_url must be https://github.com/<owner>/<repo>/issues/new"
+    out["report_url"] = rep
+    bid = g.get("build_id")
+    if bid is not None and not _DIGITS.match(str(bid)):
+        return None, "bad build_id"
+    out["build_id"] = str(bid) if bid is not None else ""
+    if inst == "page":
+        return out, ""
+    if store == "steam" and not out["build_id"]:
+        return None, "a steam copy entry needs build_id"
+    zurl = g.get("zip_url")
+    if net.allowed_url(zurl):
+        out["zip_url"] = zurl
+    elif origin == "file" and isinstance(zurl, str) and not path_form(zurl) and base_dir is not None:
+        out["zip_url"] = zurl                       # a local catalog (tests): a zip beside it, resolved inside
+        out["zip_local"] = str(Path(base_dir).joinpath(*zurl.replace("\\", "/").split("/")))
+    else:
+        return None, "zip_url must be https on an allowed host"
+    sha = g.get("sha256")
+    if not isinstance(sha, str) or not _HEX64.match(sha):
+        return None, "bad sha256"
+    out["sha256"] = sha.lower()
+    size = g.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_ZIP:
+        return None, "bad size"
+    out["size"] = size
+    rem = g.get("removal")
+    if not isinstance(rem, dict):
+        return None, "removal must be an object"
+    clean = {}
+    for k in ("delete", "dirs", "restore"):
+        v = rem.get(k, [])
+        if not isinstance(v, list) or len(v) > 100000 or any(not isinstance(x, str) or path_form(x) for x in v):
+            return None, f"bad removal.{k}"
+        clean[k] = [x.replace("\\", "/") for x in v]
+    out["removal"] = clean
+    return out, ""
+
+
+def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
+    """(valid games, skipped [{index, id, reason}]). Raises :class:`LibraryError` for a whole-catalog problem."""
+    if not isinstance(data, dict) or not isinstance(data.get("version"), int) or not isinstance(data.get("games"), list):
+        raise LibraryError(BROKEN_AR, "catalog", "missing version or games")
+    if data["version"] > SUPPORTED_VERSION:
+        raise LibraryError(NEWER_AR, "catalog_newer", str(data["version"]))
+    if data["version"] < 1:
+        raise LibraryError(BROKEN_AR, "catalog", "bad version")
+    games, skipped, seen = [], [], set()
+    for i, g in enumerate(data["games"][:MAX_GAMES]):
+        e, why = validate_entry(g, origin, base_dir)
+        if e and e["id"] in seen:
+            e, why = None, "duplicate id"
+        if e is None:
+            gid = g.get("id") if isinstance(g, dict) else None
+            log.warning("catalog entry %s (%s) skipped: %s", i, gid, why)
+            skipped.append({"index": i, "id": gid if isinstance(gid, str) else "", "reason": why})
+            continue
+        seen.add(e["id"])
+        games.append(e)
+    return games, skipped
+
+
+def semver(v) -> tuple | None:
+    m = _SEMVER.match(str(v or ""))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def library_notice(data, ours: str) -> dict | None:
+    """The catalog's optional "library": {version, url, sha256}: returned only when valid and newer than ``ours``.
+    Shown as a banner with a link; the app never updates itself."""
+    lib = data.get("library") if isinstance(data, dict) else None
+    if not isinstance(lib, dict):
+        return None
+    v, url, sha = lib.get("version"), lib.get("url"), lib.get("sha256", "")
+    if semver(v) is None or not net.allowed_url(url) or (sha and not (isinstance(sha, str) and _HEX64.match(sha))):
+        log.warning("catalog library notice ignored: invalid")
+        return None
+    if semver(ours) is None or semver(v) <= semver(ours):
+        return None
+    return {"version": v, "url": url, "sha256": (sha or "").lower()}
+
+
+def _decode(raw: bytes):
+    try:
+        return json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise LibraryError(BROKEN_AR, "catalog", str(e)[:200]) from e
+
+
+def load(src: str | None = None) -> dict:
+    """{games, skipped, origin: url|file|cache, updated, warning_ar, error_ar}. Never raises."""
+    src = src or source()
+    res = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "", "source": src,
+           "library": None}
+    if src.lower().startswith(("https://", "http://")):
+        try:
+            data = _decode(net.fetch_bytes(src, MAX_CATALOG))
+            games, skipped = parse(data, "url")
+            now = time.strftime("%Y-%m-%d %H:%M")
+            write_json(cache_path(), {"fetched_at": now, "url": src, "data": data})
+            res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION))
+            return res
+        except LibraryError as e:
+            log.warning("catalog fetch failed: %s", e)
+            why = e.ar
+        try:
+            c = json.loads(cache_path().read_text(encoding="utf-8"))
+            games, skipped = parse(c["data"], "cache")
+            res.update(games=games, skipped=skipped, origin="cache", updated=str(c.get("fetched_at", "")),
+                       library=library_notice(c["data"], VERSION),
+                       warning_ar=f"{why} نعرض آخر نسخة محفوظة من الفهرس.")
+        except (OSError, ValueError, KeyError, TypeError, LibraryError):
+            res["error_ar"] = why if why == NEWER_AR else UNAVAILABLE_AR
+        return res
+    p = Path(src)
+    try:
+        raw = p.read_bytes()
+        if len(raw) > MAX_CATALOG:
+            raise LibraryError(BROKEN_AR, "catalog", "too big")
+        data = _decode(raw)
+        games, skipped = parse(data, "file", p.parent)
+        res.update(games=games, skipped=skipped, origin="file", library=library_notice(data, VERSION),
+                   updated=time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)))
+    except OSError:
+        res["error_ar"] = UNAVAILABLE_AR
+    except LibraryError as e:
+        res["error_ar"] = e.ar
+    return res
+
+
+def load_cached(src: str | None = None) -> dict | None:
+    """The last good network copy, without any network (first paint). None for a local catalog or no cache."""
+    src = src or source()
+    if not src.lower().startswith("https://"):
+        return None
+    try:
+        c = json.loads(cache_path().read_text(encoding="utf-8"))
+        games, skipped = parse(c["data"], "cache")
+    except (OSError, ValueError, KeyError, TypeError, LibraryError):
+        return None
+    return {"games": games, "skipped": skipped, "origin": "cache", "updated": str(c.get("fetched_at", "")),
+            "warning_ar": "", "error_ar": "", "source": src, "library": library_notice(c["data"], VERSION),
+            "stale": True}
+
+
+def matches(game: dict, q: str) -> bool:
+    q = fold(q)
+    if not q:
+        return True
+    return q in fold(game.get("name_ar", "")) or q in fold(game.get("name_en", "")) or q in fold(game.get("id", ""))
+
+
+def report_url(game: dict, installed: dict | None = None) -> str:
+    """A prefilled GitHub new-issue link: game name, id, translation version, build id and an empty template.
+    Never a path, a user name or anything about the PC."""
+    j = installed or {}
+    title = f"خطأ في ترجمة {game['name_ar']} ({game['name_en']})"
+    body = "\n".join([
+        f"اللعبة: {game['name_ar']} / {game['name_en']}",
+        f"المعرّف: {game['id']}",
+        f"نسخة التعريب: {j.get('version') or game.get('version', '')}",
+        f"build_id: {j.get('build_id') or game.get('build_id', '')}",
+        "",
+        "النص الخاطئ:",
+        "",
+        "الصواب:",
+        "",
+    ])
+    return f"{game['report_url']}?title={quote(title, safe='')}&body={quote(body, safe='')}"

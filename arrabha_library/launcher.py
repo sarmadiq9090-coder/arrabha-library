@@ -1,0 +1,165 @@
+"""Start the app: one instance (a lock file), the server on 127.0.0.1, and an Edge --app window with its own profile
+(the default browser when Edge is missing). ``--no-browser`` opens no window; ``--restore-all`` is the uninstaller's
+step."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import urllib.request
+from pathlib import Path
+
+from .common import home
+
+log = logging.getLogger("arrabha_library")
+EDGE_REL = Path("Microsoft") / "Edge" / "Application" / "msedge.exe"
+
+
+def edge_exe() -> str | None:
+    env = os.environ.get("ARRABHA_LIBRARY_EDGE")
+    if env is not None:
+        return None if env.lower() in ("", "none") else (env if Path(env).is_file() else None)
+    try:
+        import winreg
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as k:
+                    v = winreg.QueryValue(k, None)
+                    if v and Path(v.strip('"')).is_file():
+                        return v.strip('"')
+            except OSError:
+                continue
+    except ImportError:
+        pass
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        if base and (Path(base) / EDGE_REL).is_file():
+            return str(Path(base) / EDGE_REL)
+    return None
+
+
+def edge_args(edge: str, url: str) -> list[str]:
+    prof = home() / "window" / "edge"
+    return [edge, f"--app={url}", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
+            "--disable-sync", "--lang=ar", "--window-size=1180,820",
+            "--disable-features=msEdgeSidebarV2,msHubApps,EdgeCollections,msUndersideButton"]
+
+
+def open_window(url: str) -> None:
+    edge = edge_exe()
+    if edge:
+        subprocess.Popen(edge_args(edge, url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    else:
+        import webbrowser
+        webbrowser.open(url)
+
+
+# ---------------------------------------------------------------- single instance
+class InstanceLock:
+    """An exclusive lock on home/instance.lock (released by Windows when the process ends, even on a crash)."""
+
+    def __init__(self):
+        self.path = home() / "instance.lock"
+        self.f = None
+
+    def acquire(self) -> bool:
+        import msvcrt
+        self.f = open(self.path, "a+b")
+        try:
+            self.f.seek(0)
+            msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            self.f.close()
+            self.f = None
+            return False
+
+    def release(self) -> None:
+        if self.f is not None:
+            import msvcrt
+            try:
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            self.f.close()
+            self.f = None
+
+
+def info_file() -> Path:
+    return home() / "instance.json"
+
+
+def running_url() -> str | None:
+    try:
+        url = json.loads(info_file().read_text(encoding="utf-8"))["url"]
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "api/ping", timeout=3) as r:
+            if json.loads(r.read()).get("app") == "arrabha-library":
+                return url
+    except (OSError, ValueError, KeyError):
+        pass
+    return None
+
+
+def restore_all_cli(result: str | None) -> int:
+    from . import catalog, installer
+    try:
+        names = {g["id"]: g["name_ar"] for g in (catalog.load_cached() or catalog.load())["games"]}
+    except Exception:  # noqa: BLE001 - names are a courtesy; ids are enough
+        names = {}
+    r = installer.restore_all(names)
+    for x in r["results"]:
+        print(("✓ " if x["ok"] else "✗ ") + x["message_ar"], flush=True)
+    if not r["results"]:
+        print("لا توجد تعريبات مثبّتة.", flush=True)
+    if result:
+        Path(result).write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
+    return 0 if r["ok"] else 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="arrabha_library", description="Arrabha Library")
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--no-browser", action="store_true", help="start the server only (tests)")
+    ap.add_argument("--restore-all", nargs="?", const="", metavar="RESULT_JSON",
+                    help="remove every installed translation (the uninstaller runs this) and exit")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+    lock = InstanceLock()
+    if not lock.acquire():
+        if a.restore_all is not None:
+            print("مكتبة عرّبها تعمل الآن. أغلقها ثم حاول مرة أخرى.", flush=True)
+            return 2
+        url = running_url()
+        if url and not a.no_browser:
+            open_window(url)                  # the running instance: just show it
+        print(f"already running: {url or '?'}", flush=True)
+        return 0
+    try:
+        if a.restore_all is not None:
+            return restore_all_cli(a.restore_all or None)
+        from .common import write_json
+        from .server import make_server
+        httpd = make_server(a.port)
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        write_json(info_file(), {"url": url, "pid": os.getpid()})
+        print(f"Arrabha Library: {url}", flush=True)
+        if not a.no_browser:
+            threading.Timer(0.3, open_window, args=(url,)).start()
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            httpd.server_close()
+        return 0
+    finally:
+        lock.release()

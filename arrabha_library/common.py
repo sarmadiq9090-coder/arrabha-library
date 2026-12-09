@@ -1,0 +1,135 @@
+"""Shared helpers: the data folder, path checks, hashing, durable writes, search normalisation."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import unicodedata
+from pathlib import Path
+
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+# Windows device names: refused as any path part, with or without an extension (CON, NUL.txt, COM1, LPT9.dat ...)
+_DEVICE = re.compile(r"^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$", re.IGNORECASE)
+_BAD_CHARS = set('<>:"|?*') | {chr(c) for c in range(32)}
+
+
+class LibraryError(RuntimeError):
+    """A refusal or failure the user sees: ``ar`` is the Arabic text, ``code`` a short machine reason."""
+
+    def __init__(self, ar: str, code: str = "error", detail: str = ""):
+        super().__init__(f"{code}: {detail or ar}")
+        self.ar = ar
+        self.code = code
+        self.detail = detail
+
+
+def home() -> Path:
+    """%LOCALAPPDATA%\\ArrabhaLibrary (``ARRABHA_LIBRARY_HOME`` overrides it: tests). Read at call time."""
+    env = os.environ.get("ARRABHA_LIBRARY_HOME")
+    if env:
+        p = Path(env)
+    else:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        p = Path(base) / "ArrabhaLibrary"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def path_form(rel) -> str:
+    """'' when ``rel`` is a plain relative path Windows opens exactly as written; else the English reason."""
+    r = str(rel).replace("\\", "/")
+    if not r or r.startswith("/") or ":" in r:
+        return f"not a plain relative path: {rel}"
+    for x in r.split("/"):
+        if x in ("", ".", ".."):
+            return f"not a plain relative path: {rel}"
+        if x.endswith((".", " ")):
+            return f"a path part ending in a dot or a space: {rel}"
+        if "~" in x:
+            return f"a short (8.3) name or a tilde in the path: {rel}"
+        if _DEVICE.match(x) or any(c in _BAD_CHARS for c in x):
+            return f"a reserved name or character in the path: {rel}"
+    return ""
+
+
+def norm_rel(rel: str) -> str:
+    return str(rel).replace("\\", "/")
+
+
+def is_reparse(p: Path) -> bool:
+    """A symlink, junction or any other reparse point."""
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def safe_dst(root: Path, rel: str) -> Path:
+    """The destination of one write or delete under ``root`` after every check, right before it is touched: a plain
+    path form, no link / junction anywhere from ``root`` down, the real parent inside the real root, and the resolved
+    relative path equal to the one written. Raises :class:`LibraryError`; reads only."""
+    why = path_form(rel)
+    if why:
+        raise LibraryError("مسار غير آمن في ملفات التعريب، لم نغيّر شيئاً.", "unsafe_path", why)
+    root = Path(root)
+    if is_reparse(root):
+        raise LibraryError("مجلد اللعبة رابط أو اختصار (junction)، لا نكتب فيه.", "unsafe_path", str(root))
+    parts = norm_rel(rel).split("/")
+    cur = root
+    for x in parts:
+        cur = cur / x
+        if is_reparse(cur):
+            raise LibraryError("في مجلد اللعبة رابط أو اختصار (junction)، لا نكتب عبره.", "unsafe_path", rel)
+    dst = root.joinpath(*parts)
+    real_root = os.path.normcase(os.path.realpath(root))
+    real_parent = os.path.normcase(os.path.realpath(dst.parent))
+    try:
+        inside = os.path.commonpath([real_root, real_parent]) == real_root
+    except ValueError:
+        inside = False
+    if not inside:
+        raise LibraryError("مسار خارج مجلد اللعبة، لم نغيّر شيئاً.", "unsafe_path", rel)
+    sub = os.path.relpath(real_parent, real_root).replace("\\", "/")
+    real_rel = dst.name if sub == "." else f"{sub}/{dst.name}"
+    if real_rel.lower() != "/".join(parts).lower():
+        raise LibraryError("مسار يشير إلى مكان آخر، لم نغيّر شيئاً.", "unsafe_path", f"{rel} -> {real_rel}")
+    return dst
+
+
+def sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def write_durable(p: Path, text: str) -> None:
+    """Write ``text`` to ``p`` via a temp file, fsync, then an atomic replace."""
+    p = Path(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+
+
+def write_json(p: Path, obj) -> None:
+    write_durable(p, json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+# ---------------------------------------------------------------- search
+_DIACRITICS = re.compile("[ؐ-ًؚ-ٰٟۖ-ۭـ]")
+_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ؤ": "و", "ئ": "ي", "ى": "ي", "ة": "ه", "ء": ""})
+
+
+def fold(text: str) -> str:
+    """Search form: NFKC, case-folded, Arabic diacritics / tatweel removed, hamza and alef forms unified."""
+    t = unicodedata.normalize("NFKC", str(text or ""))
+    t = _DIACRITICS.sub("", t).translate(_FOLD).casefold()
+    return re.sub(r"\s+", " ", t).strip()

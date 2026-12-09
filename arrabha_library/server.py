@@ -1,0 +1,320 @@
+"""The local page server: 127.0.0.1 only, Host / Origin / Sec-Fetch-Site checked on every request, JSON API."""
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import os
+import re
+import socket
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from . import VERSION, catalog, counts, installer, jobs, steam
+from .common import LibraryError
+
+log = logging.getLogger("arrabha_library")
+WEB = Path(__file__).resolve().parent / "web"
+STATIC = {"app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
+          "fonts/OFL-Lalezar.txt", "fonts/OFL-Mada.txt"}
+IMG_HOSTS = " ".join(f"https://{h}" for h in sorted(installer.net.ALLOWED_HOSTS))
+CSP = (f"default-src 'self'; img-src 'self' {IMG_HOSTS}; script-src 'self'; style-src 'self'; font-src 'self'; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+
+
+class State:
+    """The catalog in memory, the cached card states and the download counts."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cat: dict | None = None
+        self.status: dict[str, dict] = {}
+        self.counts: dict[str, int] = {}
+        self.recovered: list[dict] = []
+
+    def catalog(self, refresh: bool = False) -> dict:
+        with self.lock:
+            if self.cat is None or refresh or self.cat.get("stale"):
+                quick = None if (refresh or self.cat is not None) else catalog.load_cached()
+                if quick is not None:
+                    self.cat = quick                     # first paint from the cache; the page then asks to refresh
+                else:
+                    self.cat = catalog.load()
+                    self.status.clear()
+                    threading.Thread(target=self._counts, args=(list(self.cat["games"]),), daemon=True).start()
+            return self.cat
+
+    def _counts(self, games):
+        for g in games:
+            if g.get("zip_url") and not g.get("zip_local"):
+                n = counts.count(g["zip_url"])
+                if n is not None:
+                    self.counts[g["id"]] = n
+
+    def game(self, gid) -> dict:
+        for g in self.catalog()["games"]:
+            if g["id"] == gid:
+                return g
+        raise LibraryError("لم نجد هذه اللعبة في الفهرس. حدّث الصفحة.", "unknown_game")
+
+    def card_status(self, g: dict) -> dict:
+        s = self.status.get(g["id"])
+        if s is None:
+            try:
+                s = installer.status(g)
+            except (OSError, LibraryError) as e:
+                log.warning("status of %s failed: %s", g["id"], e)
+                s = {"state": "no_game"}
+            self.status[g["id"]] = s
+        return s
+
+    def invalidate(self):
+        self.status.clear()
+
+
+STATE = State()
+
+
+def open_external(target: str) -> None:
+    """A link or steam:// URI through Windows' own handler (the default browser / the Steam client). Patched in
+    tests. Never an executable path."""
+    os.startfile(target)  # noqa: S606 - only https:// and steam://rungameid/<digits> reach here
+
+
+def pick_folder(title: str) -> str:
+    """A native folder dialog (PowerShell FolderBrowserDialog, on top). '' when cancelled."""
+    ps = ("Add-Type -AssemblyName System.Windows.Forms;"
+          "$f=New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
+          "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
+          f"$d.Description='{title}';$d.ShowNewFolderButton=$false;"
+          "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+          "if($d.ShowDialog($f) -eq 'OK'){$d.SelectedPath}")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True,
+                           timeout=600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _card(g: dict) -> dict:
+    s = STATE.card_status(g)
+    out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
+                                 "store", "shots", "quality_ar", "toggle_hint", "build_id")}
+    out["status"] = s
+    out["mine"] = s.get("state") not in ("no_game", "page")
+    if g["id"] in STATE.counts:
+        out["downloads"] = STATE.counts[g["id"]]
+    return out
+
+
+def api_state(q: str = "", refresh: bool = False) -> dict:
+    if refresh:
+        STATE.invalidate()
+    cat = STATE.catalog(refresh)
+    games = [g for g in cat["games"] if catalog.matches(g, q)]
+    bad = installer.corrupt_journals()
+    j = jobs.busy()
+    return {"version": VERSION, "query": q,
+            "catalog": {k: cat.get(k) for k in ("origin", "updated", "warning_ar", "error_ar", "library", "stale")},
+            "skipped": len(cat.get("skipped", [])),
+            "blocked_ar": installer.CORRUPT_AR.format(files="، ".join(bad)) if bad else "",
+            "recovered": STATE.recovered,
+            "request_url": catalog.REQUEST_URL,
+            "job": j.view() if j else None,
+            "games": [_card(g) for g in games]}
+
+
+def _job(kind: str, gid: str, fn) -> dict:
+    def run():
+        try:
+            return fn()
+        finally:
+            STATE.invalidate()
+    return {"job": jobs.start(kind, gid, run).view()}
+
+
+def api_post(path: str, body: dict) -> dict:
+    gid = str(body.get("id", ""))
+    confirm = body.get("confirm_build") is True
+    if path == "/api/install":
+        g = STATE.game(gid)
+        return _job("install", gid, lambda: installer.install(g, confirm))
+    if path == "/api/remove":
+        return _job("remove", gid, lambda: installer.remove(gid))
+    if path == "/api/update":
+        g = STATE.game(gid)
+        return _job("update", gid, lambda: installer.update(g, confirm))
+    if path == "/api/repair":
+        g = STATE.game(gid)
+        return _job("repair", gid, lambda: installer.repair(g))
+    if path == "/api/reinstall":
+        g = STATE.game(gid)
+        return _job("reinstall", gid, lambda: installer.reinstall(g, confirm))
+    if path == "/api/verify":
+        STATE.game(gid)
+        r = installer.verify(gid)
+        STATE.invalidate()
+        return r
+    if path == "/api/download":
+        g = STATE.game(gid)
+        folder = None
+        if body.get("choose") is True:
+            folder = pick_folder("اختر المجلد الذي يُحفظ فيه ملف التعريب")
+            if not folder:
+                return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
+        return _job("download", gid, lambda: installer.download_only(g, folder))
+    if path in ("/api/choose-folder", "/api/set-folder"):
+        g = STATE.game(gid)
+        folder = str(body.get("path", "")) if path == "/api/set-folder" else pick_folder("اختر مجلد اللعبة")
+        if not folder:
+            return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
+        r = installer.set_folder(g, folder)
+        STATE.invalidate()
+        return r
+    if path == "/api/install-all":
+        games = [g for g in STATE.catalog()["games"] if catalog.matches(g, "")]
+        return _job("install-all", "", lambda: installer.install_all(games))
+    if path == "/api/restore-all":
+        names = {g["id"]: g["name_ar"] for g in STATE.catalog()["games"]}
+        return _job("restore-all", "", lambda: installer.restore_all(names))
+    if path == "/api/ack-corrupt":
+        moved = installer.acknowledge_corrupt()
+        STATE.invalidate()
+        return {"ok": True, "moved": moved}
+    if path == "/api/cancel":
+        j = jobs.JOBS.get(int(body.get("job", 0) or 0))
+        if j is not None and j.state == "running":
+            j.cancel.set()
+        return {"ok": True}
+    if path == "/api/play":
+        g = STATE.game(gid)
+        loc = installer.locate(g)
+        if not (loc and loc["source"] == "steam" and re.fullmatch(r"[0-9]{1,10}", g.get("appid", ""))):
+            raise LibraryError("التشغيل من هنا متاح لألعاب Steam فقط.", "no_play")
+        open_external(f"steam://rungameid/{g['appid']}")
+        return {"ok": True}
+    if path == "/api/report":
+        g = STATE.game(gid)
+        open_external(catalog.report_url(g, installer.load_journal(gid)))
+        return {"ok": True}
+    if path == "/api/open-page":
+        url = STATE.game(gid)["page"] if gid else str(body.get("url", ""))
+        lib = STATE.catalog().get("library") or {}
+        if url not in {catalog.REQUEST_URL, lib.get("url")} and not gid:
+            raise LibraryError("رابط غير معروف.", "bad_link")
+        if not installer.net.allowed_url(url):
+            raise LibraryError("رابط غير معروف.", "bad_link")
+        open_external(url)
+        return {"ok": True}
+    raise LibraryError("طلب غير معروف.", "not_found")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ArrabhaLibrary"
+    timeout = 120
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _host_ok(self) -> bool:
+        port = self.server.server_address[1]
+        if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return False
+        origin = self.headers.get("Origin")
+        if self.command != "GET" and origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            return False
+        if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+            return False
+        return True
+
+    def _send(self, code: int, data: bytes, ctype: str, extra: dict | None = None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_json(self, obj, code: int = 200):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _error(self, e: LibraryError, code: int = 409):
+        self.send_json({"ok": False, "code": e.code, "message_ar": e.ar}, code)
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
+        u = urlsplit(self.path)
+        q = parse_qs(u.query)
+        try:
+            if u.path in ("/", "/index.html"):
+                return self._send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8",
+                                  {"Content-Security-Policy": CSP})
+            if u.path.startswith("/static/") and u.path[8:] in STATIC:
+                p = WEB / u.path[8:]
+                ctype = {".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                         ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+                         ".ico": "image/x-icon"}.get(p.suffix) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+                return self._send(200, p.read_bytes(), ctype)
+            if u.path == "/api/ping":
+                return self.send_json({"ok": True, "app": "arrabha-library", "version": VERSION})
+            if u.path == "/api/state":
+                return self.send_json(api_state(q.get("q", [""])[0][:100], q.get("refresh", ["0"])[0] == "1"))
+            m = re.fullmatch(r"/api/job/(\d{1,9})", u.path)
+            if m:
+                j = jobs.JOBS.get(int(m.group(1)))
+                return self.send_json(j.view() if j else {"state": "gone"})
+            return self.send_json({"ok": False, "message_ar": "غير موجود"}, 404)
+        except LibraryError as e:
+            return self._error(e)
+
+    def do_POST(self):
+        if not self._host_ok():
+            return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            return self.send_json({"ok": False, "message_ar": "مرفوض"}, 415)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n > 64 << 10:
+            return self.send_json({"ok": False, "message_ar": "طلب كبير جداً"}, 413)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.send_json({"ok": False, "message_ar": "طلب غير صالح"}, 400)
+        try:
+            return self.send_json(api_post(urlsplit(self.path).path, body))
+        except LibraryError as e:
+            return self._error(e, 404 if e.code == "not_found" else 409)
+        except OSError as e:
+            log.exception("request failed")
+            return self.send_json({"ok": False, "code": "os", "message_ar": "تعذّر إتمام العملية: "
+                                   + (e.strerror or "خطأ في الملفات") + ". حاول مرة أخرى."}, 500)
+
+
+class AppServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def make_server(port: int = 0) -> AppServer:
+    """Recover unfinished journals, then bind 127.0.0.1:<port>."""
+    STATE.recovered = installer.recover_all()
+    return AppServer(("127.0.0.1", port or free_port()), Handler)
