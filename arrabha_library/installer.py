@@ -320,7 +320,7 @@ def detect_ok(game: dict, folder: Path) -> bool:
         return False
     for x in det:
         p = Path(folder).joinpath(*x.rstrip("/").split("/"))
-        if not (p.is_dir() if x.endswith("/") else p.is_file()):
+        if not (p.is_dir() if x.endswith("/") else p.exists()):   # no slash: a file or a folder (site catalog style)
             return False
     return True
 

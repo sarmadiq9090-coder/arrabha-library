@@ -265,3 +265,18 @@ class RealCatalog(LibCase):
         self.assertTrue(any(g["install"] == "page" and not g.get("zip_url") for g in games))
         if data.get("report_url"):
             self.assertTrue(all(g["report_url"] == data["report_url"] for g in games))
+
+
+import unittest
+
+
+class DetectNoSlash(unittest.TestCase):
+    def test_folder_without_trailing_slash_is_found(self):
+        import tempfile
+        from arrabha_library import installer
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Game_Data").mkdir()
+            (Path(d) / "Game.exe").write_bytes(b"x")
+            self.assertTrue(installer.detect_ok({"detect": ["Game.exe", "Game_Data"]}, Path(d)))
+            self.assertTrue(installer.detect_ok({"detect": ["Game.exe", "Game_Data/"]}, Path(d)))
+            self.assertFalse(installer.detect_ok({"detect": ["Game.exe", "Missing"]}, Path(d)))
