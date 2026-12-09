@@ -145,6 +145,14 @@ def main(argv=None) -> int:
                     help="remove every installed translation (the uninstaller runs this) and exit")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:                                   # our own log (the diagnostics file shows its last lines, scrubbed)
+        from logging.handlers import RotatingFileHandler
+        from .diagnostics import log_file
+        fh = RotatingFileHandler(log_file(), maxBytes=512 << 10, backupCount=1, encoding="utf-8")
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logging.getLogger("arrabha_library").addHandler(fh)
+    except OSError:
+        pass
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):

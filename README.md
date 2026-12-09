@@ -10,6 +10,9 @@
   إلى ما كانت عليه عند التشغيل التالي.
 * الإزالة تُرجع ملفات اللعبة الأصلية، ولا تحذف ملفاً تغيّر بعد التثبيت (تخبرك باسمه).
 * لا يعمل التثبيت أو الإزالة وSteam أو اللعبة تعمل.
+* «عطّل التعريب» يُرجع اللعبة إلى أصلها ويحفظ ملفات التعريب جانباً، و«فعّل» يعيدها دون تنزيل.
+* «ارجع للنسخة السابقة» بعد أي تحديث للتعريب، دون إنترنت.
+* «تبنَّ التعريب» لتعريب ثبّتّه يدوياً من قبل، و«أنشئ ملف تشخيص» تراجعه كاملاً قبل حفظه ولا يُرسل تلقائياً.
 * لا يشغّل البرنامج أي ملف نزّله، أبداً.
 
 التشغيل: `python -m arrabha_library` (تفتح نافذة Edge خاصة بالبرنامج).
@@ -34,6 +37,6 @@ Env (tests / demos): `ARRABHA_LIBRARY_CATALOG` (URL or file), `ARRABHA_STEAM_LIB
 roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibrary`), `ARRABHA_LIBRARY_EDGE=none`.
 
 Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `net.py`, `counts.py`, `jobs.py`,
-`server.py`, `launcher.py`, `web/`), `tests/`, `tools/`, `docs/` (catalog format, screenshots in `docs/shots/`).
+`covers.py`, `diagnostics.py`, `server.py`, `launcher.py`, `web/`), `tests/`, `tools/`, `docs/` (catalog format, screenshots in `docs/shots/`).
 
 Fonts: Lalezar and Mada, SIL Open Font License 1.1 (`arrabha_library/web/fonts/OFL-*.txt`).

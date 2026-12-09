@@ -156,6 +156,8 @@ const PILL = {
   game_updated: ["warn", "warn", "تحدّثت اللعبة"],
   reverted: ["warn", "warn", "أعاد Steam الملفات"],
   unfinished: ["bad", "bad", "عملية لم تكتمل"],
+  disabled: ["idle", "idle", "التعريب معطَّل"],
+  hand_installed: ["warn", "warn", "مثبّت يدوياً"],
 };
 
 function card(g, grid) {
@@ -163,10 +165,15 @@ function card(g, grid) {
   const [cls, ic, label] = st.state === "installed" && st.update_available ? ["warn", "down", "تحديث للتعريب متاح"] : (PILL[st.state] || PILL.no_game);
   const li = el("li", {class: "card", "data-id": g.id});
   const cover = el("div", {class: "cover"});
-  const shot = (g.shots || [])[0];
-  const img = shot && safeHttps(shot.after);
-  if (img) cover.append(el("img", {src: img, alt: "لقطة من اللعبة بالعربية", loading: "lazy", decoding: "async"}));
-  else cover.append(el("div", {class: "type", "aria-hidden": "true", text: g.name_ar}));
+  const typeBlock = () => el("div", {class: "type", "aria-hidden": "true", text: g.name_ar});
+  if (g.has_cover) {
+    cover.classList.add("loading");
+    const img = el("img", {src: "/api/cover/" + encodeURIComponent(g.id), alt: g.name_ar, loading: "lazy",
+      decoding: "async", width: "460", height: "215"});
+    img.addEventListener("load", () => cover.classList.remove("loading"));
+    img.addEventListener("error", () => { cover.classList.remove("loading"); img.replaceWith(typeBlock()); });
+    cover.append(img);
+  } else cover.append(typeBlock());
   cover.append(el("span", {class: "sticker " + cls}, icon(ic), el("span", {text: label})));
   li.append(cover);
 
@@ -181,10 +188,16 @@ function card(g, grid) {
   const badges = el("div", {class: "badges"});
   if (g.quality_ar) badges.append(el("span", {class: "badge", text: g.quality_ar}));
   if (st.build_note_ar) badges.append(el("span", {class: "badge", text: st.build_note_ar}));
+  if (st.compat_ar) badges.append(el("span", {class: "badge compat-" + st.compat}, icon(st.compat === "ok" ? "ok" : "warn"), el("span", {text: st.compat_ar})));
   if (badges.childNodes.length) body.append(badges);
   if (g.note_ar) body.append(el("p", {class: "note", text: g.note_ar}));
   if (g.toggle_hint) body.append(el("p", {class: "hint"}, document.createTextNode("اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية")));
-  if (st.message_ar) body.append(el("p", {class: "result bad", text: st.message_ar}));
+  if ((g.known_issues_ar || []).length) {
+    const ul = el("ul");
+    for (const k of g.known_issues_ar) ul.append(el("li", {text: k}));
+    body.append(el("details", {class: "issues"}, el("summary", {text: "مشاكل معروفة (" + g.known_issues_ar.length + ")"}), ul));
+  }
+  if (st.message_ar) body.append(el("p", {class: "result " + (st.state === "hand_installed" ? "warn" : "bad"), text: st.message_ar}));
   if (st.check_ar) body.append(el("p", {class: "result bad", text: st.check_ar}));
   if (st.state === "unfinished") body.append(el("p", {class: "result bad", text: "عملية سابقة لم تكتمل. أغلق البرنامج وافتحه من جديد ليُرجع اللعبة إلى ما كانت عليه."}));
 
@@ -226,7 +239,9 @@ function actionsFor(g, st, confirmed) {
   const install = {text: "ثبّت التعريب", run: () => runJob("/api/install", g, {confirm_build: confirmed()})};
   const remove = {text: "أزل التعريب", danger: true, run: () => removeOne(g)};
   const verify = {text: "افحص التعريب", run: () => verifyOne(g)};
-  const report = {text: "أبلغ عن خطأ في الترجمة", run: () => api("/api/report", {id: g.id}).then(okOrToast)};
+  const report = {text: "أبلغ عن خطأ في الترجمة", run: () => reportOne(g)};
+  const disable = {text: "عطّل التعريب", run: () => runJob("/api/disable", g)};
+  const enable = {text: "فعّل", run: () => runJob("/api/enable", g)};
   const play = {text: "العب", run: () => api("/api/play", {id: g.id}).then(okOrToast)};
   const choose = {text: "حدّد مجلد اللعبة", run: () => chooseFolder(g)};
   let primary = null;
@@ -247,7 +262,16 @@ function actionsFor(g, st, confirmed) {
       else primary = st.can_play ? play : verify;
       if (primary !== verify) more.push(verify);
       if (st.can_play && primary !== play) more.push(play);
+      more.push(disable);
+      if (st.previous_version) more.push({text: "ارجع للنسخة السابقة (" + st.previous_version + ")", run: () => rollbackVersion(g, st)});
       more.push(report, page, remove);
+      break;
+    case "disabled":
+      primary = enable; more.push(page, remove);
+      break;
+    case "hand_installed":
+      primary = {text: "تبنَّ التعريب", run: () => adoptOne(g)};
+      more.push({text: "اعرض خطوات الإزالة اليدوية", run: () => manualSteps(g)}, page);
       break;
     case "reverted":
       primary = {text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: false})};
@@ -320,9 +344,9 @@ function disableAll(on) {
 function progressView(j) {
   const box = el("div", {class: "progress-inner"});
   const steps = el("ol", {class: "steps", "aria-label": "خطوات العملية"});
-  const at = (j.kind === "repair" ? ["download", "verify", "install"] : STEPS).indexOf(j.step);
-  if (["install", "update", "reinstall", "repair", "download"].includes(j.kind)) {
-    const list = j.kind === "download" ? ["download", "verify"] : j.kind === "repair" ? ["download", "verify", "install"] : STEPS;
+  const at = (j.kind === "repair" ? ["download", "verify", "install"] : (j.kind === "download" || j.kind === "adopt") ? ["download", "verify"] : STEPS).indexOf(j.step);
+  if (["install", "update", "reinstall", "repair", "download", "adopt", "rollback-version"].includes(j.kind)) {
+    const list = (j.kind === "download" || j.kind === "adopt") ? ["download", "verify"] : j.kind === "repair" ? ["download", "verify", "install"] : STEPS;
     list.forEach((s, i) => steps.append(el("li", {class: i < at ? "done" : i === at ? "now" : null,
       "aria-current": i === at ? "step" : null, text: STEP_AR[s]})));
     box.append(steps);
@@ -386,6 +410,50 @@ async function removeOne(g) {
   if (ok) runJob("/api/remove", g);
 }
 
+async function rollbackVersion(g, st) {
+  const ok = await confirmDanger("الرجوع إلى نسخة التعريب " + st.previous_version, [
+    "سنزيل نسخة التعريب الحالية (" + (st.installed_version || "") + ") ونثبّت النسخة السابقة المحفوظة على جهازك، دون تنزيل.",
+    "إن فشل ذلك أرجعنا النسخة الحالية كما هي. أغلق اللعبة وSteam قبل المتابعة."], "ارجع للنسخة السابقة");
+  if (ok) runJob("/api/rollback-version", g);
+}
+
+async function adoptOne(g) {
+  const ok = await dialog("تبنّي تعريب «" + g.name_ar + "»", [
+    el("p", {text: "سننزّل التعريب ونتحقق منه، ثم نقارن كل ملف في مجلد اللعبة به. الملفات المطابقة يتولاها البرنامج بعدها (فحص، تعطيل، إزالة)."}),
+    el("p", {text: "تنبيه: لا نملك أصل الملفات التي استبدلها التثبيت اليدوي، فالإزالة لاحقاً تحذف الملفات المضافة فقط؛ ولإرجاع الباقي استعمل في Steam «التحقق من سلامة ملفات اللعبة»."})],
+    [{text: "إلغاء", value: false}, {text: "تبنَّ التعريب", value: true, cls: "primary"}]);
+  if (ok) runJob("/api/adopt", g);
+}
+
+async function manualSteps(g) {
+  const r = await api("/api/manual-steps", {id: g.id});
+  if (!r.steps_ar) { okOrToast(r); return; }
+  const ol = el("ol");
+  for (const x of r.steps_ar) ol.append(el("li", {text: x}));
+  dialog("خطوات الإزالة اليدوية لـ «" + g.name_ar + "»", [ol], [{text: "حسناً", value: true, cls: "primary"}]);
+}
+
+async function reportOne(g) {
+  const v = await dialog("أبلغ عن خطأ في ترجمة «" + g.name_ar + "»", [
+    el("p", {text: "سنفتح صفحة بلاغ جديد على GitHub فيها اسم اللعبة ونسخة التعريب فقط. اكتب النص الخاطئ والصواب."}),
+    el("p", {class: "small soft", text: "يمكنك أن ترفق بالبلاغ ملف تشخيص تنشئه هنا وتراجعه قبل حفظه؛ لا يُرسل شيء تلقائياً."})],
+    [{text: "إلغاء", value: null}, {text: "أنشئ ملف تشخيص", value: "diag"}, {text: "افتح صفحة البلاغ", value: "open", cls: "primary"}]);
+  if (v === "open") okOrToast(await api("/api/report", {id: g.id}));
+  else if (v === "diag") diagnosticsFlow();
+}
+
+async function diagnosticsFlow() {
+  const r = await api("/api/diagnostics", {});
+  if (!r.text) { okOrToast(r); return; }
+  const save = await dialog("ملف التشخيص", [
+    el("p", {text: "هذا هو النص كاملاً كما سيُحفظ. لا يحوي اسم المستخدم ولا مسارات حاسوبك. لا يُرسل إلى أي مكان؛ أنت من يرفقه بالبلاغ إن شئت."}),
+    el("pre", {class: "ltr diag", dir: "ltr", tabindex: "0", text: r.text})],
+    [{text: "إلغاء", value: false}, {text: "احفظه في التنزيلات", value: true, cls: "primary"}]);
+  if (!save) return;
+  const s2 = await api("/api/diagnostics-save", {token: r.token});
+  toast(s2.message_ar || "تعذّر الحفظ.", !s2.ok);
+}
+
 async function verifyOne(g) {
   const r = await api("/api/verify", {id: g.id});
   if (r.ok === false && !r.missing) { toast(r.message_ar, true); return; }
@@ -444,6 +512,7 @@ $("restoreall").addEventListener("click", async () => {
 function openRequest(e) { e.preventDefault(); api("/api/open-page", {url: S ? S.request_url : ""}); }
 $("request").addEventListener("click", openRequest);
 $("refresh").addEventListener("click", () => load({refresh: true}));
+$("diag").addEventListener("click", diagnosticsFlow);
 $("quit").addEventListener("click", async () => {
   const r = await api("/api/quit", {});
   if (r.ok) {

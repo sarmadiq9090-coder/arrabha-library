@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import json
+import logging
+import re
 import os
 import urllib.error
 import urllib.request
@@ -18,6 +21,7 @@ ALLOWED_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "relea
 MAX_REDIRECTS = 5
 TIMEOUT = 60
 UA = "ArrabhaLibrary"
+log = logging.getLogger("arrabha_library")
 
 HOST_AR = "رابط التنزيل ليس من المواقع المسموح بها (GitHub أو fastkiwi.app)، فلم ننزّل شيئاً."
 NET_AR = "تعذّر التنزيل: {why}. تحقق من اتصالك بالإنترنت ثم حاول مرة أخرى."
@@ -56,16 +60,19 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open(url: str, timeout: int = TIMEOUT, hosts: frozenset = ALLOWED_HOSTS, accept: str = "*/*"):
+def _open(url: str, timeout: int = TIMEOUT, hosts: frozenset = ALLOWED_HOSTS, accept: str = "*/*",
+          headers: dict | None = None):
     if not allowed_url(url, hosts):
         raise LibraryError(HOST_AR, "host", url[:200])
     opener = urllib.request.build_opener(_Redirects(hosts))
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, **(headers or {})})
     try:
         resp = opener.open(req, timeout=timeout)
     except LibraryError:
         raise
     except urllib.error.HTTPError as e:
+        if e.code == 416:
+            raise LibraryError(NET_AR.format(why="HTTP 416"), "range", "416") from e
         raise LibraryError(NET_AR.format(why=f"HTTP {e.code}"), "http", str(e.code)) from e
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
         raise LibraryError(NET_AR.format(why="لا اتصال بالموقع"), "network", str(e)[:300]) from e
@@ -76,15 +83,18 @@ def _open(url: str, timeout: int = TIMEOUT, hosts: frozenset = ALLOWED_HOSTS, ac
     return resp
 
 
-def _stream(resp, cap: int, sink) -> tuple[int, str]:
+def _stream(resp, cap: int, sink, start: int = 0, h=None) -> tuple[int, str]:
+    """Read ``resp`` into ``sink``; ``start`` bytes are already there (a resumed download, hashed into ``h``)."""
     try:
         total = int(resp.headers.get("Content-Length") or 0)
     except ValueError:
         total = 0
+    if total:
+        total += start
     if total > cap:
         raise LibraryError(BIG_AR, "too_big", str(total))
-    h = hashlib.sha256()
-    got = 0
+    h = h or hashlib.sha256()
+    got = start
     while True:
         try:
             b = resp.read(1 << 20)
@@ -111,22 +121,76 @@ def fetch_bytes(url: str, cap: int, hosts: frozenset = ALLOWED_HOSTS, timeout: i
     return bytes(buf)
 
 
+def _sidecar(part: Path) -> Path:
+    return part.with_name(part.name + ".json")
+
+
 def fetch_file(url: str, dest: Path, cap: int, sha256: str) -> Path:
-    """Download ``url`` to ``dest`` + '.part'; renamed to ``dest`` only when the sha256 matches. The part file is
-    deleted on any failure."""
+    """Download ``url`` to ``dest`` + '.part'; renamed to ``dest`` only when the sha256 of the WHOLE file matches.
+    A '.part' left by a cut connection is resumed with a Range request when its sidecar names the same url and
+    sha256 (a 200 answer: the server ignored the range, start again). A finished file that does not match is
+    deleted and downloaded once more from zero. A network failure keeps the '.part' for the next try; any other
+    failure (sha256, size, host, cancel) deletes it."""
     dest = Path(dest)
     part = dest.with_name(dest.name + ".part")
-    part.unlink(missing_ok=True)
-    try:
-        with _open(url) as resp, open(part, "wb") as f:
-            _, digest = _stream(resp, cap, f.write)
-            f.flush()
-            os.fsync(f.fileno())
-        if digest != sha256.lower():
-            raise LibraryError("الملف المنزَّل لا يطابق البصمة (sha256) في الفهرس، فرفضناه ولم نغيّر شيئاً.",
-                               "sha256", digest)
-        os.replace(part, dest)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
-    return dest
+    side = _sidecar(part)
+    want = {"url": url, "sha256": sha256.lower(), "cap": cap}
+    for attempt in (1, 2):
+        start = 0
+        try:
+            if part.is_file() and json.loads(side.read_text(encoding="utf-8")) == want:
+                start = part.stat().st_size
+        except (OSError, ValueError):
+            start = 0
+        if not start or start > cap:
+            part.unlink(missing_ok=True)
+            start = 0
+        side.write_text(json.dumps(want), encoding="utf-8")
+        try:
+            try:
+                resp = _open(url, headers={"Range": f"bytes={start}-"} if start else None)
+            except LibraryError as e:
+                if e.code != "range":
+                    raise
+                part.unlink(missing_ok=True)                  # 416: the part is not a prefix of this file
+                start = 0
+                resp = _open(url)
+            with resp:
+                status = getattr(resp, "status", 200)
+                h = hashlib.sha256()
+                if start and status == 206 and _range_start(resp) == start:
+                    with open(part, "rb") as f:
+                        for b in iter(lambda: f.read(1 << 20), b""):
+                            h.update(b)
+                    mode = "ab"
+                else:
+                    start, mode = 0, "wb"                     # 200: the whole file again
+                with open(part, mode) as f:
+                    _, digest = _stream(resp, cap, f.write, start, h)
+                    f.flush()
+                    os.fsync(f.fileno())
+            if digest != sha256.lower():
+                part.unlink(missing_ok=True)
+                if attempt == 1 and start:
+                    log.warning("resumed download of %s did not verify: starting again from zero", url)
+                    continue
+                raise LibraryError("الملف المنزَّل لا يطابق البصمة (sha256) في الفهرس، فرفضناه ولم نغيّر شيئاً.",
+                                   "sha256", digest)
+            os.replace(part, dest)
+            side.unlink(missing_ok=True)
+            return dest
+        except LibraryError as e:
+            if e.code not in ("network", "http"):
+                part.unlink(missing_ok=True)
+                side.unlink(missing_ok=True)
+            raise
+        except BaseException:
+            part.unlink(missing_ok=True)
+            side.unlink(missing_ok=True)
+            raise
+    raise LibraryError("تعذّر التنزيل.", "network")
+
+
+def _range_start(resp) -> int:
+    m = re.match(r"bytes (\d+)-", str(resp.headers.get("Content-Range") or ""))
+    return int(m.group(1)) if m else -1

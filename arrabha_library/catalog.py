@@ -86,6 +86,10 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
             not isinstance(s, dict) or not all(net.allowed_url(s.get(k)) for k in ("before", "after")) for s in shots):
         return None, "bad shots (https images on allowed hosts only)"
     out["shots"] = [{"before": s["before"], "after": s["after"]} for s in shots]
+    cover = g.get("cover")
+    if cover is not None and not net.allowed_url(cover):
+        return None, "cover must be https on an allowed host"
+    out["cover"] = cover or ""
     q = g.get("quality_ar", "")
     if not isinstance(q, str) or len(q) > 80:
         return None, "bad quality_ar"
@@ -99,14 +103,23 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
             "/issues/new") or urlsplit(rep).query:
         return None, "report_url must be https://github.com/<owner>/<repo>/issues/new"
     out["report_url"] = rep
+    tb = g.get("tested_builds")
+    if tb is not None and (not isinstance(tb, list) or not 0 < len(tb) <= 200 or
+                           any(not isinstance(x, str) or not _DIGITS.match(x) for x in tb)):
+        return None, "bad tested_builds (a list of digit strings)"
+    out["tested_builds"] = list(tb) if tb else []
+    ki = g.get("known_issues_ar", [])
+    if not isinstance(ki, list) or len(ki) > 20 or any(not _str(x, 300) for x in ki):
+        return None, "bad known_issues_ar"
+    out["known_issues_ar"] = [x.strip() for x in ki]
     bid = g.get("build_id")
     if bid is not None and not _DIGITS.match(str(bid)):
         return None, "bad build_id"
     out["build_id"] = str(bid) if bid is not None else ""
     if inst == "page":
         return out, ""
-    if store == "steam" and not out["build_id"]:
-        return None, "a steam copy entry needs build_id"
+    if store == "steam" and not out["build_id"] and not out["tested_builds"]:
+        return None, "a steam copy entry needs build_id or tested_builds"
     zurl = g.get("zip_url")
     if net.allowed_url(zurl):
         out["zip_url"] = zurl
@@ -202,7 +215,7 @@ def _load(src: str) -> dict:
            "library": None}
     if src.lower().startswith(("https://", "http://")):
         try:
-            data = _decode(net.fetch_bytes(src, MAX_CATALOG))
+            data = _decode(net.fetch_bytes(src, MAX_CATALOG, timeout=20))
             games, skipped = parse(data, "url")
             now = time.strftime("%Y-%m-%d %H:%M")
             write_json(cache_path(), {"fetched_at": now, "url": src, "data": data})

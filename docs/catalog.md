@@ -30,12 +30,16 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `shots` | array | no | up to 10 `{"before": url, "after": url}` images on allowed hosts; the card shows the first `after`, lazily |
 | `quality_ar` | string | no | short badge text (≤ 80 chars) |
 | `toggle_hint` | bool | no | shows «اضغط Alt+T للتبديل بين العربية والإنجليزية» |
+| `tested_builds` | array | no | Steam build ids (digit strings) the translation was tested on. When present it replaces the `build_id` comparison: the card shows «متوافق مع نسختك» on a match, «غير مجرَّب على نسختك» on a mismatch (install then needs the confirm), «نسخة اللعبة غير معروفة» without an appmanifest. A Steam `copy` entry needs `build_id` or `tested_builds`. |
+| `known_issues_ar` | array | no | up to 20 short strings (≤ 300 chars), shown in a collapsible «مشاكل معروفة» |
+| `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
 
 ### Allowed hosts
 
 Exact host names, https only, port 443, no `user@`: `github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`, `fastkiwi.app`. Every redirect hop is checked again.
+`shared.akamai.steamstatic.com` and `cdn.akamai.steamstatic.com` are used only for card images (GET, image/* only, ≤ 1 MB).
 `api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
 is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
 
@@ -78,6 +82,8 @@ A network or cached catalog never accepts a local path.
                  "after": "https://fastkiwi.app/game-localizations/cat-mail-co/cm-arabic-menu.jpg"}],
       "quality_ar": "مراجعة بشرية كاملة",
       "toggle_hint": true,
+      "tested_builds": ["15012345", "15099999"],
+      "known_issues_ar": ["بعض نصوص لوحة الإعدادات ما زالت بالإنجليزية."],
       "removal": {
         "delete": ["BepInEx/plugins/ArabicText.dll", "CatMailCo_Data/StreamingAssets/ar.json"],
         "dirs": ["BepInEx"],

@@ -28,6 +28,8 @@ GAMES = [
     # id, appid, folder, game build, catalog build, name_ar, name_en, extra
     ("cat-mail-co", "999100001", "CatMailCo", "100", "100", "شركة بريد القطط", "Cat Mail Co.",
      {"shots": [{"before": SHOT, "after": SHOT}], "quality_ar": "مراجعة بشرية كاملة", "toggle_hint": True,
+      "tested_builds": ["100", "98"], "known_issues_ar": ["بعض نصوص لوحة الإعدادات ما زالت بالإنجليزية.",
+                                                          "الخط العربي أصغر قليلاً في شاشة الرسائل."],
       "note_ar": "كل نصوص اللعبة والقوائم بالعربية. الخط يدعم التشكيل."}),
     ("click-the-button", "999100002", "ClickTheButton", "55", "55", "اضغط الزر", "Click The Button",
      {"note_ar": "تعريب القوائم والحوارات."}),

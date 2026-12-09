@@ -27,7 +27,7 @@ class Client:
     def get(self, path, headers=None):
         req = urllib.request.Request(self.base + path, headers=headers or {})
         try:
-            with self.opener.open(req, timeout=30) as r:
+            with self.opener.open(req, timeout=90) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")

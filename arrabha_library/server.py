@@ -13,15 +13,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import VERSION, catalog, counts, installer, jobs, steam
+from . import VERSION, catalog, counts, covers, diagnostics, installer, jobs
 from .common import LibraryError
 
 log = logging.getLogger("arrabha_library")
 WEB = Path(__file__).resolve().parent / "web"
 STATIC = {"app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
           "fonts/OFL-Lalezar.txt", "fonts/OFL-Mada.txt"}
-IMG_HOSTS = " ".join(f"https://{h}" for h in sorted(installer.net.ALLOWED_HOSTS))
-CSP = (f"default-src 'self'; img-src 'self' {IMG_HOSTS}; script-src 'self'; style-src 'self'; font-src 'self'; "
+CSP = ("default-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
 
@@ -105,7 +104,9 @@ def pick_folder(title: str) -> str:
 def _card(g: dict) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
-                                 "store", "shots", "quality_ar", "toggle_hint", "build_id")}
+                                 "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
+                                 "removal")}
+    out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
     if g["id"] in STATE.counts:
@@ -187,6 +188,24 @@ def api_post(path: str, body: dict) -> dict:
         moved = installer.acknowledge_corrupt()
         STATE.invalidate()
         return {"ok": True, "moved": moved}
+    if path == "/api/disable":
+        STATE.game(gid)
+        return _job("disable", gid, lambda: installer.disable(gid))
+    if path == "/api/enable":
+        STATE.game(gid)
+        return _job("enable", gid, lambda: installer.enable(gid))
+    if path == "/api/rollback-version":
+        g = STATE.game(gid)
+        return _job("rollback-version", gid, lambda: installer.rollback_version(g))
+    if path == "/api/adopt":
+        g = STATE.game(gid)
+        return _job("adopt", gid, lambda: installer.adopt(g))
+    if path == "/api/manual-steps":
+        return installer.manual_steps(STATE.game(gid))
+    if path == "/api/diagnostics":
+        return diagnostics.preview({g["id"]: g["name_ar"] for g in STATE.catalog()["games"]})
+    if path == "/api/diagnostics-save":
+        return diagnostics.save(str(body.get("token", "")))
     if path == "/api/quit":
         if jobs.busy():
             raise LibraryError("عملية جارية الآن. انتظر حتى تنتهي ثم أغلق البرنامج.", "busy")
@@ -242,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (extra or {}):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (extra or {}).items():
@@ -275,6 +295,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True, "app": "arrabha-library", "version": VERSION})
             if u.path == "/api/state":
                 return self.send_json(api_state(q.get("q", [""])[0][:100], q.get("refresh", ["0"])[0] == "1"))
+            m = re.fullmatch(r"/api/cover/([a-z0-9][a-z0-9-]{0,63})", u.path)
+            if m:
+                got = covers.get(STATE.game(m.group(1)))
+                if not got:
+                    return self.send_json({"ok": False}, 404)
+                return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})
             m = re.fullmatch(r"/api/job/(\d{1,9})", u.path)
             if m:
                 j = jobs.JOBS.get(int(m.group(1)))
