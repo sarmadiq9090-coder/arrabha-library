@@ -10,6 +10,7 @@ const ICON = {
   bad: '<circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>',
   idle: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   down: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5h4"/>',
 };
 /* the session token: given once in the window URL's fragment, kept for this tab only, sent on every /api/* call */
 const TOKEN = (() => {
@@ -26,6 +27,7 @@ addEventListener("hashchange", () => {          // the same tab given a new run'
 });
 let S = null;               // the last /api/state
 let guideShown = false;
+let guideDone = null;                    // the first-run guide (a deep-linked game waits for it)
 let busyId = null;          // the game whose job runs ("" for an all-games job)
 let qTimer = null;
 

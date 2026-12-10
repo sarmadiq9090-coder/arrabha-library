@@ -24,6 +24,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `note_ar` | string | no | honest note shown on the card (≤ 2000 chars) |
 | `zip_url` | URL | copy: yes | https on an allowed host (see below) |
 | `mirrors` | array | no | up to 5 https URLs on allowed hosts with the SAME zip (same `sha256`), tried in order only when `zip_url` cannot be reached or answers an HTTP error (never after a sha256 mismatch). |
+| `patches` | array | no | up to 5 smaller updates `{from_sha256, url, sha256, size}` made by `tools/make_patch.py`: only the files changed since the version whose zip sha256 is `from_sha256`, plus a list of the sums of every file of this version. A user who has that version kept rebuilds this zip from it (each file checked); anyone else, or on any failure, downloads `zip_url`. `size` ≤ the zip's `size`. See [translators.md](translators.md). |
 | `sha256` | hex64 | copy: yes | sha256 of the zip; anything else is refused |
 | `size` | int | copy: yes | zip size in bytes (download cap = size + 64 KiB) |
 | `removal` | object | copy: yes | `{"delete": [...], "dirs": [...], "restore": [...]}`: plain relative paths. Every file in the zip must be listed in `delete` or `restore`, else the zip is refused. Removal itself is driven by the install journal, not by this list. |

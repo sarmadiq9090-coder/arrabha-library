@@ -9,7 +9,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from . import catalog, net
+from . import catalog, net, settings
 from .common import LibraryError, fold, home, write_json
 
 log = logging.getLogger("arrabha_library")
@@ -17,6 +17,7 @@ URL = "https://fastkiwi.app/data/game-requests.json"
 CAP = 512 << 10
 TTL_S = 3600
 MAX_ITEMS = 50
+MAX_FOLLOWED = 50
 UNAVAILABLE_AR = "تعذّر تحميل قائمة الطلبات الآن. تحقق من اتصالك ثم حاول مرة أخرى."
 _MEM: dict = {"t": 0.0, "data": None}
 
@@ -68,15 +69,63 @@ def load(refresh: bool = False, now: float | None = None) -> dict:
     return data
 
 
-def with_catalog(data: dict, games: list[dict]) -> dict:
-    """Mark the requests that already have a translation in the catalog (same name, folded)."""
-    have = {}
+def _names(games: list[dict]) -> dict[str, dict]:
+    have: dict[str, dict] = {}
     for g in games:
         for n in (g.get("name_en"), g.get("name_ar")):
             if n:
-                have[fold(n)] = g["id"]
-    reqs = [dict(r, game=have.get(fold(r["name"]), "")) for r in data["requests"]]
+                have[fold(n)] = g
+    return have
+
+
+def with_catalog(data: dict, games: list[dict]) -> dict:
+    """Mark the requests that already have a translation in the catalog (same name, folded), and the ones followed."""
+    have = _names(games)
+    mine = {fold(n) for n in followed()}
+    reqs = [dict(r, game=have.get(fold(r["name"]), {}).get("id", ""), followed=fold(r["name"]) in mine)
+            for r in data["requests"]]
     return dict(data, requests=reqs)
+
+
+# ---------------------------------------------------------------- «أخبرني حين يصير معرّباً»
+def followed() -> list[str]:
+    v = settings.load()["followed"]
+    return [n for n in v if isinstance(n, str)] if isinstance(v, list) else []
+
+
+def follow(name: str, on: bool) -> list[str]:
+    """Remember (or forget) a game name to be told about once its translation is in the catalog. Kept on this PC
+    only; nothing is sent."""
+    name = " ".join(str(name or "").split())[:80]
+    if len(name) < 2:
+        raise LibraryError("اكتب اسم اللعبة أولاً.", "no_name")
+    with settings._LOCK:
+        cur = [n for n in followed() if fold(n) != fold(name)]
+        if on:
+            if len(cur) >= MAX_FOLLOWED:
+                raise LibraryError(f"تتابع {MAX_FOLLOWED} لعبة الآن، وهذا الحد. ألغِ متابعة لعبة أولاً.", "too_many")
+            cur.append(name)
+        settings.update(followed=cur)
+    return cur
+
+
+def arrived(games: list[dict]) -> list[dict]:
+    """The followed games now in the catalog: [{id, name_ar, kind: followed, version}]; each is said once (it stops
+    being followed here)."""
+    if not games:
+        return []
+    have = _names(games)
+    with settings._LOCK:
+        out, keep = [], []
+        for n in followed():
+            g = have.get(fold(n))
+            if g is None:
+                keep.append(n)
+            else:
+                out.append({"id": g["id"], "name_ar": g["name_ar"], "kind": "followed", "version": g.get("version", "")})
+        if out:
+            settings.update(followed=keep)
+    return out
 
 
 def request_page(name: str) -> str:

@@ -12,7 +12,7 @@ async function load(opts = {}) {
   if (resume) { busyId = s.job.game || ""; lastJob = s.job; }
   const fk = document.activeElement && document.activeElement !== document.body && !$("dlg").open ? focusKey(document.activeElement) : null;
   render();
-  if (!guideShown && s.settings && !s.settings.guide_done && !opts.quiet && !DEEP.get("confirm-remove")) { guideShown = true; guide(); }
+  if (!guideShown && s.settings && !s.settings.guide_done && !opts.quiet && !DEEP.get("confirm-remove")) { guideShown = true; guideDone = guide(); }
   else if ((s.app_news || []).length && !sessionStorage.getItem("arrabha-app-news") && !opts.quiet && !$("dlg").open) {
     sessionStorage.setItem("arrabha-app-news", "1");
     appNewsDialog(s.app_news);
@@ -24,6 +24,15 @@ async function load(opts = {}) {
     const g = s.games.find((x) => x.id === DEEP.get("confirm-remove"));
     DEEP.delete("confirm-remove");
     if (g) removeOne(g);
+  }
+  if (!opts.quiet && DEEP.get("game") && (!s.catalog.stale || opts.refresh)) {   // arrabha://game/<id> from the site
+    const id = DEEP.get("game");
+    DEEP.delete("game");
+    const g = s.games.find((x) => x.id === id);
+    Promise.resolve(guideDone).then(() => {
+      if (g) detailsDialog(g, g.status);
+      else toast("لم نجد هذه اللعبة في الفهرس. ربما أُضيفت حديثاً: اضغط «حدّث القائمة» ثم ابحث عنها.", true);
+    });
   }
 }
 
@@ -71,7 +80,11 @@ function render() {
     const ups = s.news.filter((x) => x.kind === "update").map((x) => x.name_ar);
     const undone = s.news.filter((x) => x.kind === "reverted" || x.kind === "game_updated").map((x) => x.name_ar);
     const fresh = s.news.filter((x) => x.kind === "owned_new").map((x) => x.name_ar);
+    const came = s.news.filter((x) => x.kind === "followed").map((x) => x.name_ar);
+    const back = s.news.filter((x) => x.kind === "reapplied").map((x) => x.name_ar);
     const parts = [];
+    if (back.length) parts.push("أعدنا التعريب تلقائياً في " + back.join("، ") + " بعد أن أرجعه Steam");
+    if (came.length) parts.push("صار معرّباً ما طلبتَ أن نخبرك به: " + came.join("، "));
     if (undone.length) parts.push("توقّف التعريب في " + undone.join("، ") + " لأن Steam حدّث اللعبة أو أرجع ملفاتها؛ تجد الحل على بطاقتها");
     if (ups.length) parts.push("تحديث لتعريب: " + ups.join("، "));
     if (fresh.length) parts.push("تعريب جديد للعبة عندك: " + fresh.join("، "));
@@ -196,13 +209,18 @@ async function settingsDialog() {
   const auto = el("input", {type: "checkbox", id: "set-auto"});
   auto.checked = !!st.autostart;
   auto.addEventListener("change", async () => { const r = await saveSetting({autostart: auto.checked}); if (!r.settings) auto.checked = !auto.checked; });
+  const re = el("input", {type: "checkbox", id: "set-reapply"});
+  re.checked = !!st.auto_reapply;
+  re.addEventListener("change", async () => { const r = await saveSetting({auto_reapply: re.checked}); if (!r.settings) re.checked = !re.checked; });
   await dialog("الإعدادات", [
     radioGroup("theme", "المظهر", [["auto", "تلقائي (مثل ويندوز)"], ["light", "فاتح"], ["dark", "داكن"]], st.theme, (v) => saveSetting({theme: v})),
     radioGroup("font", "حجم الخط", [[0, "عادي"], [1, "أكبر"], [2, "كبير جداً"]], st.font, (v) => saveSetting({font: v})),
     el("fieldset", {class: "radios"}, el("legend", {text: "مجلد الملفات المنزّلة"}), folderRow),
     el("fieldset", {class: "radios"}, el("legend", {text: "التشغيل مع ويندوز"}),
       el("label", {for: "set-auto"}, auto, el("span", {text: "افحص التعريبات الجديدة مرة في اليوم عند تشغيل الحاسوب"})),
-      el("p", {class: "small soft", text: "يعمل في الخلفية لحظات ثم يُغلق، ويُظهر تنبيهاً واحداً إن وجد تحديثاً لتعريباتك أو تعريباً جديداً لإحدى ألعابك. لا يغيّر شيئاً في ألعابك."}))],
+      el("p", {class: "small soft", text: "يعمل في الخلفية لحظات ثم يُغلق، ويُظهر تنبيهاً واحداً إن وجد تحديثاً لتعريباتك أو تعريباً جديداً لإحدى ألعابك. لا يغيّر شيئاً في ألعابك."}),
+      el("label", {for: "set-reapply"}, re, el("span", {text: "أعد التعريب تلقائياً إن أرجع Steam ملفات اللعبة إلى الإنجليزية"})),
+      el("p", {class: "small soft", text: "مع الفحص اليومي فقط، وحين يكون التعريب مجرَّباً على نسخة لعبتك واللعبة مغلقة. نخبرك بتنبيه بعدها."}))],
     [{text: "تمّ", value: true, cls: "primary"}], {focus: "first"});
 }
 $("settings").addEventListener("click", settingsDialog);

@@ -82,7 +82,8 @@ section > p{margin:var(--s1) 0 var(--s4)}
 .grid{list-style:none;margin:var(--s4) 0 0;padding:0;display:grid;gap:var(--s5);grid-template-columns:repeat(auto-fill,minmax(17.5rem,1fr))}
 
 /* card */
-.card{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--rule);border-radius:var(--r-m);min-width:0}
+.card{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--rule);border-radius:var(--r-m);min-width:0;
+  content-visibility:auto;contain-intrinsic-size:auto 420px}  /* a big catalog: cards off screen are not laid out */
 .cover{position:relative;aspect-ratio:460/215;background:var(--cover-a);overflow:hidden;border-radius:calc(var(--r-m) - 1px) calc(var(--r-m) - 1px) 0 0}
 .closed{text-align:center;padding:var(--s7) var(--s5)}
 .cover img{width:100%;height:100%;object-fit:cover;display:block}

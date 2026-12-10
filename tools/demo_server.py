@@ -52,7 +52,7 @@ EPIC = ("epic-demo", "EpicDemoApp", "EpicDemo", "لعبة إيبك التجري�
 SETUP = b"MZ demo installer, never run"
 
 
-def make(root: Path, no_games: bool = False, app_update: bool = False) -> dict:
+def make(root: Path, no_games: bool = False, app_update: bool = False, many: int = 0) -> dict:
     if root.exists():
         if not (root / ".arrabha-library-demo").is_file():
             raise SystemExit(f"refusing to reuse {root}: not a demo folder made by this tool (pick a new path)")
@@ -109,6 +109,10 @@ def make(root: Path, no_games: bool = False, app_update: bool = False) -> dict:
     games.append({"id": "one-million-coins", "name_ar": "مليون عملة", "name_en": "One Million Coins", "store": "steam",
                   "appid": "999100005", "version": "1.0.0", "install": "page",
                   "page": "https://fastkiwi.app/game-localizations/", "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."})
+    first = games[0]
+    for i in range(many):                                 # a big catalog (speed check): games not on this PC
+        games.append(dict(first, id=f"many-{i:04d}", appid=str(999200000 + i), name_ar=f"لعبة رقم {i}",
+                          name_en=f"Many Game {i}", detect=[f"Many{i}.exe"]))
     top = {"version": 1, "games": games}
     if app_update:
         top["library"] = {"version": "9.9.0", "url": "https://fastkiwi.app/", "sha256": hashlib.sha256(SETUP).hexdigest(),
@@ -129,13 +133,16 @@ def main() -> int:
     ap.add_argument("--installed", default="click-the-button", help="install this one before serving ('' = none)")
     ap.add_argument("--no-games", action="store_true")
     ap.add_argument("--app-update", action="store_true")
+    ap.add_argument("--many", type=int, default=0, help="add this many games not on this PC (a big catalog)")
     a = ap.parse_args()
-    p = make(Path(a.dir), a.no_games, a.app_update)
+    p = make(Path(a.dir), a.no_games, a.app_update, a.many)
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
                       ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"),
                       ARRABHA_XBOX_DIRS=str(Path(a.dir) / "xbox"))
     from arrabha_library import catalog, installer, jobs, net, popular, server, steam
     server.WARM_COVERS = False           # demo only: no picture fetch in the background
+    if not hasattr(os, "startfile"):     # demo only, off Windows: say what would open instead of failing
+        server.open_external = lambda target: print(f"demo: would open {target}", flush=True)
     fake_list = popular.clean({"updated": "2026-12-09", "requests": [   # demo only: the requests list is not fetched
         {"name": "Hollow Knight: Silksong", "count": 12, "latest": "2026-12-09"},
         {"name": "Cat Mail Co.", "count": 4, "latest": "2026-12-01"},

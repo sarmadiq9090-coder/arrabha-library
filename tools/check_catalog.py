@@ -139,6 +139,41 @@ def check_zip(game: dict, p: Path) -> tuple[list[str], list[str], int]:
     return fails, notes, len(members)
 
 
+def check_patches(game: dict, zpath: Path, tmp: Path) -> list[str]:
+    """Each ``patches`` entry: its sha256 and size, and a manifest that lists exactly the new zip's files and sums
+    (the app rebuilds the new version from it; a wrong list only wastes a download, but say so here)."""
+    from arrabha_library import patch
+    fails = []
+    with zipfile.ZipFile(zpath) as z:
+        want = {installer._member_name(i): hashlib.sha256(z.read(i)).hexdigest() for i in z.infolist() if not i.is_dir()}
+    for n, p in enumerate(game.get("patches") or []):
+        label = f"patch {n + 1}"
+        if p.get("local"):
+            src = Path(p["local"])
+            if not src.is_file():
+                fails.append(f"{label}: local file missing")
+                continue
+        else:
+            try:
+                src = net.fetch_file(p["url"], tmp / f"{game['id']}-patch-{n}.zip", p["size"] + installer.SIZE_MARGIN,
+                                     p["sha256"])
+            except LibraryError as e:
+                fails.append(f"{label}: download failed ({_err(e)})")
+                continue
+        if src.stat().st_size != p["size"] or _sha256(src) != p["sha256"]:
+            fails.append(f"{label}: size or sha256 does not match the catalog")
+            continue
+        try:
+            with zipfile.ZipFile(src) as pz:
+                got = patch.manifest(pz)
+        except (LibraryError, zipfile.BadZipFile, OSError) as e:
+            fails.append(f"{label}: unreadable ({e})")
+            continue
+        if got != want:
+            fails.append(f"{label}: its file list does not match the new zip (rebuilt from it, the update would fail)")
+    return fails
+
+
 def check_download(game: dict, raw_entry: dict, tmp: Path) -> tuple[list[str], list[str], str]:
     """(failures, notes, summary) for one copy entry."""
     mirrors, why = mirrors_of(raw_entry, game)
@@ -155,6 +190,8 @@ def check_download(game: dict, raw_entry: dict, tmp: Path) -> tuple[list[str], l
             checked = True
             f, notes, count = check_zip(game, p)
             fails += f
+            if not f and game.get("patches"):
+                fails += check_patches(game, p, tmp)
             summary = f"{game['size']} bytes, {count} files"
         if p.parent == tmp:
             p.unlink(missing_ok=True)

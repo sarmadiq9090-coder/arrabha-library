@@ -18,6 +18,9 @@
 * يخبرك إن أعاد Steam ملفات لعبة إلى الإنجليزية، ويكتشف نسخ Game Pass ومتجر مايكروسوفت ويشرح لماذا لا يُثبَّت
   عليها التعريب. وفيه صفحة «مساعدة» وشاشة «مساحة التخزين».
 * «اطلب تعريب لعبة» يفتح صفحة الطلبات في موقعنا والاسم مكتوب (بلا حساب)، و«الأكثر طلباً» و«شكراً للمعرّبين».
+* «أخبرني حين يصير معرّباً»، وزر «افتحه في مكتبة عرّبها» في صفحات الموقع (`arrabha://game/<id>`)، و«انقل تعريباتي
+  إلى جهاز آخر»، وإعادة التعريب تلقائياً إن أرجعه Steam (اختياري)، وتحديثات أصغر تنزّل التغييرات فقط.
+* للمعرّبين: [docs/translators.md](docs/translators.md) وأداتا `make_translation.py` و`make_patch.py`.
 
 التشغيل: `python -m arrabha_library` (تفتح نافذة Edge خاصة بالبرنامج).
 
@@ -33,10 +36,12 @@ python -m arrabha_library                 # server on 127.0.0.1 + an Edge --app 
 python -m arrabha_library --no-browser --port 8765
 python -m arrabha_library --restore-all [result.json]    # remove every installed translation (uninstaller step)
 python -m pytest -q tests                 # or: python -m unittest discover -s tests
-python tools/demo_server.py <new-folder> [--slow] [--no-games --installed ""] [--app-update]   # the UI on fake data only
+python tools/demo_server.py <new-folder> [--slow] [--no-games --installed ""] [--app-update] [--many 1000]   # the UI on fake data only
 python tools/build_installer.py [--iss-only]             # Inno Setup per-user installer (needs ISCC.exe)
 python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]   # fail on any entry the app would skip, a bad zip, sha256/size or removal list
 python tools/winget_manifest.py --url <asset URL> --installer <exe>   # winget manifests (docs/distribution.md)
+python tools/make_translation.py <folder> --id ... --version ...   # a translator's zip + catalog entry (docs/translators.md)
+python tools/make_patch.py <old.zip> <new.zip> --out <patch.zip>   # a smaller update: only the changed files
 ruff check . && mypy                      # code checks (settings in pyproject.toml; CI job "lint")
 node tests/ui/ui.test.cjs                 # the page in Chromium + axe-core accessibility (npm i --prefix tests/ui playwright axe-core)
 ```
@@ -47,7 +52,10 @@ roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibr
 
 Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `zipcheck.py` (the zip safety check), `net.py`, `counts.py`, `jobs.py`,
 `covers.py`, `diagnostics.py`, `stores.py` (Epic / GOG / Game Pass), `storage.py`, `selfupdate.py`, `changes.py`
-(«ما الجديد في المكتبة»: add the new version on top), `news.py`, `popular.py` («الأكثر طلباً»), `server.py`, `launcher.py`,
-`web/` (`core.js`, `screens.js`, `cards.js`, `app.js`, loaded in that order)), `tests/`, `tools/`, `docs/` (catalog format, distribution, screenshots in `docs/shots/`).
+(«ما الجديد في المكتبة»: add the new version on top), `news.py`, `popular.py` («الأكثر طلباً», followed games),
+`transfer.py` («انقل تعريباتي»), `patch.py` (smaller updates), `health.py` (the self-check at start), `server.py`, `launcher.py`
+(also `arrabha://game/<id>`),
+`web/` (`core.js`, `screens.js`, `cards.js`, `app.js`, loaded in that order)), `tests/`, `tools/`, `docs/` (catalog format,
+translators, distribution, screenshots in `docs/shots/`).
 
 Fonts: Lalezar and Mada, SIL Open Font License 1.1 (`arrabha_library/web/fonts/OFL-*.txt`).

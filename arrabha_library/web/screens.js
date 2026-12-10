@@ -61,6 +61,30 @@ const HELP = [
   ["storage", "كم يأخذ البرنامج من مساحة؟", [
     "النسخ الاحتياطية لملفات ألعابك الأصلية تبقى ما دام التعريب مثبّتاً، وتُحذف حين تزيله.",
     "من «مساحة التخزين» أسفل الصفحة ترى كل شيء وتنظّف ما لا يلزم بضغطة."]],
+  ["running", "قال البرنامج إن اللعبة أو Steam يعمل", [
+    "أغلق اللعبة تماماً (وتأكد أنها ليست مصغّرة قرب الساعة)، ثم اضغط «أعد المحاولة».",
+    "يمكن أن يبقى Steam مفتوحاً، لكن انتظر حتى ينتهي من تحديث اللعبة أو تنزيلها."]],
+  ["space", "قال البرنامج إن المساحة لا تكفي", [
+    "نحتاج مساحة للملف المنزّل وللنسخة الاحتياطية من ملفات اللعبة الأصلية.",
+    "احذف ما لا يلزم من القرص الذي عليه اللعبة، أو نظّف من «مساحة التخزين» أسفل الصفحة، ثم أعد المحاولة."]],
+  ["network", "مشكلة في الاتصال أو التنزيل", [
+    "تأكد أن الإنترنت يعمل، ثم أعد المحاولة. إن انقطع التنزيل نكمله من حيث توقف.",
+    "بعض الشبكات تحجب مواقع التنزيل: جرّب شبكة أخرى، أو «نزّل الملف فقط» وثبّته يدوياً."]],
+  ["longpath", "قال البرنامج إن المسار طويل", [
+    "ويندوز يرفض المسارات الأطول من 260 حرفاً إلا إن فُعّلت «المسارات الطويلة».",
+    "الأسهل: انقل اللعبة من Steam إلى مجلد قصير مثل D:\\Games (زر أيمن على اللعبة ← خصائص ← الملفات المثبّتة ← نقل)."]],
+  ["zip", "رفضنا ملف التعريب", [
+    "نفحص كل ملف تعريب قبل فكّه، ونرفضه إن كان تالفاً أو لا تطابق بصمته الفهرس أو فيه مسار غير آمن. لم نغيّر شيئاً في لعبتك.",
+    "أعد المحاولة بعد قليل، فربما انقطع التنزيل. إن تكرر فأرسل لنا «ملف تشخيص» لنصلح الملف."]],
+  ["follow", "كيف أعرف حين يصير تعريب لعبة متاحاً؟", [
+    "في «الأكثر طلباً» اضغط «أخبرني حين يصير معرّباً» بجانب اللعبة. نحفظ ذلك على جهازك فقط.",
+    "حين يُضاف تعريبها نخبرك في أعلى الصفحة، وبتنبيه من ويندوز إن فعّلت «التشغيل مع ويندوز»."]],
+  ["transfer", "اشتريت حاسوباً جديداً: كيف أنقل تعريباتي؟", [
+    "اضغط «انقل تعريباتي إلى جهاز آخر» أسفل الصفحة ثم «احفظ قائمة تعريباتي»، وانقل الملف إلى الجهاز الجديد.",
+    "هناك ثبّت المكتبة وألعابك، ثم افتح القائمة: نثبّت كل التعريبات الجاهزة بضغطة."]],
+  ["keys", "اختصارات لوحة المفاتيح", [
+    "/ : انتقل إلى البحث.  ؟ : افتح المساعدة.  Esc : أغلق النافذة أو التنبيه أو امسح البحث.",
+    "في قائمة النقاط (⋯) تنقّل بالسهمين."]],
   ["stuck", "لم أجد حلاً", [
     "اضغط «أنشئ ملف تشخيص» أسفل الصفحة وأرسله لنا مع وصف المشكلة. لا يحوي اسمك ولا ملفاتك الشخصية."]],
 ];
@@ -82,6 +106,28 @@ async function helpDialog(open) {
   return v;
 }
 $("help").addEventListener("click", () => helpDialog());
+
+/* «ما الحل؟» on an error: the help answer for that error */
+const HELP_FOR = {
+  steam_running: "running", steam_busy: "running", game_running: "running", tasklist: "running",
+  no_space: "space", space: "space", network: "network", catalog: "network", host: "network",
+  path_too_long: "longpath", antivirus: "antivirus", no_game: "notfound", page_only: "page",
+  bad_zip: "zip", verify: "zip", magic: "zip", too_big: "zip", undeclared: "zip", sha256: "zip", zip_url: "zip",
+  unfinished: "stuck", internal: "stuck", os: "stuck", write: "stuck", unsafe_path: "stuck",
+};
+function helpAction(code) {
+  const key = HELP_FOR[code];
+  return key ? {text: "ما الحل؟", run: () => helpDialog(key)} : undefined;
+}
+
+/* keyboard: «/» the search, «؟» the help (never while typing or with a window open) */
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey || $("dlg").open) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+  if (e.key === "/") { e.preventDefault(); $("q").focus(); }
+  else if (e.key === "?" || e.key === "؟") { e.preventDefault(); helpDialog("keys"); }
+});
 
 /* ---------------------------------------------------------------- «ما الجديد في المكتبة» (the app itself) */
 function changesList(groups) {
@@ -225,9 +271,12 @@ async function popularDialog(refresh) {
       el("bdi", {class: "size", dir: "ltr", text: String(x.count)}));
     if (x.game) li.append(el("button", {type: "button", class: "ghost", text: "معرّبة الآن", onclick: () => {
       $("dlg").close(); $("q").value = x.name; $("qclear").hidden = false; load(); }}));
-    else li.append(el("button", {type: "button", class: "ghost", text: "أريدها أيضاً", "aria-label": "أريد تعريب " + x.name + " أيضاً",
-      onclick: () => api("/api/request-game", {name: x.name, open: true}).then((y) => { okOrToast(y);
-        if (y.ok) toast("فتحنا صفحة الطلب واسم اللعبة مكتوب. اضغط فيها زر الإرسال."); })}));
+    else {
+      li.append(el("button", {type: "button", class: "ghost", text: "أريدها أيضاً", "aria-label": "أريد تعريب " + x.name + " أيضاً",
+        onclick: () => api("/api/request-game", {name: x.name, open: true}).then((y) => { okOrToast(y);
+          if (y.ok) toast("فتحنا صفحة الطلب واسم اللعبة مكتوب. اضغط فيها زر الإرسال."); })}));
+      li.append(followButton(x.name, x.followed));
+    }
     ul.append(li);
   }
   if (r.requests.length) body.push(ul);
@@ -236,6 +285,23 @@ async function popularDialog(refresh) {
     .then((v) => { if (v === "req") requestGame(""); });
 }
 $("popular").addEventListener("click", () => popularDialog());
+
+/* «أخبرني حين يصير معرّباً»: a toggle; the list stays on this PC */
+function followButton(name, on) {
+  const b = el("button", {type: "button", class: "ghost follow", "aria-pressed": String(!!on),
+    "aria-label": "أخبرني حين يصير تعريب " + name + " متاحاً"});
+  const show = (v) => { b.setAttribute("aria-pressed", String(v)); b.replaceChildren(icon(v ? "ok" : "bell"),
+    document.createTextNode(v ? " سنخبرك" : " أخبرني حين يصير معرّباً")); };
+  show(!!on);
+  b.addEventListener("click", async () => {
+    const v = b.getAttribute("aria-pressed") !== "true";
+    const r = await api("/api/follow", {name, on: v});
+    if (!r.ok) { okOrToast(r); return; }
+    show(v);
+    toast(v ? "سنخبرك حين يُضاف تعريب " + name + " (بتنبيه من ويندوز إن كان «التشغيل مع ويندوز» مفعّلاً)." : "ألغينا المتابعة.");
+  });
+  return b;
+}
 
 /* ---------------------------------------------------------------- «شكراً للمعرّبين» (from the catalog) */
 function thanksDialog() {

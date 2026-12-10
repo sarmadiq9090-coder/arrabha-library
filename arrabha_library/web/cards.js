@@ -32,7 +32,7 @@ function card(g, grid) {
   } else {
     cover.classList.add("loading");
     const img = el("img", {src: "/api/cover/" + encodeURIComponent(g.id) + "?t=" + encodeURIComponent(TOKEN), alt: g.name_ar,
-      decoding: "async", width: "460", height: "215"});
+      decoding: "async", loading: "lazy", width: "460", height: "215"});   // only the covers near the screen
     COVERS.set(g.id, img);
     img.addEventListener("load", () => img.closest(".cover")?.classList.remove("loading"));
     img.addEventListener("error", () => {
@@ -237,6 +237,9 @@ function detailsDialog(g, st) {
       el("p", {class: "small soft", text: "(+) ملف جديد، (↻) ملف للعبة نحفظ أصله قبل استبداله."}), ul));
   }
   if (out.length === n0) out.push(el("p", {class: "soft", text: "لا تفاصيل إضافية لهذا التعريب."}));
+  const page = safeHttps(g.page);
+  if (page) out.push(el("div", {class: "acts"}, el("button", {type: "button", class: "ghost", "data-act": "share", text: "شارك هذا التعريب",
+    onclick: () => share(g, page)})));
   dialog(g.name_ar, out, [{text: "إغلاق", value: true, cls: "primary"}]);
 }
 
@@ -349,7 +352,13 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest(".menuwrap")) document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; });
 });
 
-function okOrToast(r) { if (r && r.ok === false && r.message_ar) toast(r.message_ar, true); }
+function okOrToast(r) { if (r && r.ok === false && r.message_ar) toast(r.message_ar, true, helpAction(r.code)); }
+/* «شارك هذا التعريب»: the translation's page on the site, copied (a page anyone can open, no app needed) */
+async function share(g, page) {
+  const text = "تعريب عربي للعبة " + g.name_ar + " (مكتبة عرّبها): " + page;
+  try { await navigator.clipboard.writeText(text); toast("نسخنا رابط صفحة التعريب. الصقه لصديقك في أي محادثة."); }
+  catch (e) { toast("تعذّر النسخ تلقائياً. الرابط: " + page, true); }
+}
 const DONE = {};            // gid -> path of its last «نزّل الملف فقط» (lasting «افتح المجلد» on the card)
 const NOTICE = {};          // gid -> {text, retry}: an antivirus event stays on its card until acted on
 const CONFIRMED = new Set();   // cards whose version-mismatch box is ticked
@@ -447,7 +456,7 @@ async function poll(id, g, again) {
       } else if (g && r.code === "antivirus") avNotice(g, text, again);
       else if (again && ["steam_running", "steam_busy", "game_running", "tasklist", "network"].includes(r.code)) {
         toast(text, true, {text: "أعد المحاولة", run: again});     // close Steam / reconnect, then one press
-      } else toast(text, bad);
+      } else toast(text, bad, bad ? helpAction(r.code) : undefined);
       return Object.assign({}, r, {_bad: bad});
     }
     await new Promise((res) => setTimeout(res, 300));
@@ -622,6 +631,49 @@ $("installall").addEventListener("click", async () => {
     dialog(r.ok ? "ثُبّتت تعريبات ألعابك" : "توقّف التثبيت عند أول مشكلة", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
   }
 });
+/* «انقل تعريباتي إلى جهاز آخر»: save the list here, open it there; installing is «ثبّت كل تعريبات ألعابي» for those */
+async function transferDialog() {
+  const pick = el("input", {type: "file", accept: ".json,application/json", hidden: true, "aria-hidden": "true", tabindex: "-1"});
+  pick.addEventListener("change", async () => {
+    const f = pick.files && pick.files[0];
+    if (!f) return;
+    if (f.size > 65536) { toast("هذا ليس ملف قائمة تعريبات من مكتبة عرّبها.", true); return; }
+    importPlan(await f.text());
+  });
+  document.body.append(pick);
+  const v = await dialog("انقل تعريباتي إلى جهاز آخر", [
+    el("ol", {},
+      el("li", {text: "على هذا الجهاز: اضغط «احفظ قائمة تعريباتي». نحفظ ملفاً صغيراً في مجلد التنزيلات فيه أسماء التعريبات فقط."}),
+      el("li", {text: "انقل الملف إلى الجهاز الآخر (بفلاشة أو بالبريد)."}),
+      el("li", {text: "هناك: ثبّت المكتبة وألعابك، ثم اضغط «افتح قائمة محفوظة» واختر الملف."}))],
+    [{text: "إغلاق", value: false}, {text: "افتح قائمة محفوظة", value: "open"}, {text: "احفظ قائمة تعريباتي", value: "save", cls: "primary"}]);
+  if (v === "open") pick.click();
+  else pick.remove();
+  if (v === "save") {
+    const r = await api("/api/export", {});
+    if (r.ok) toast("حفظنا قائمة فيها " + r.count + " تعريب وفتحنا مجلدها. انقل الملف إلى الجهاز الآخر.");
+    else okOrToast(r);
+  }
+}
+async function importPlan(text) {
+  const r = await api("/api/import", {text});
+  if (!r.ok) { okOrToast(r); return; }
+  const body = [];
+  const list = (rows, f) => el("ul", {}, ...rows.map((x) => el("li", {text: f(x)})));
+  if (r.ready.length) body.push(el("p", {text: "جاهزة للتثبيت على هذا الجهاز:"}), list(r.ready, (x) => x.name_ar));
+  if (r.installed.length) body.push(el("p", {class: "soft", text: "مثبّتة هنا من قبل:"}), list(r.installed, (x) => x.name_ar));
+  if (r.other.length) body.push(el("p", {class: "soft", text: "تحتاج خطوة منك:"}), list(r.other, (x) => x.name_ar + ": " + x.why_ar));
+  if (r.unknown) body.push(el("p", {class: "small soft", text: r.unknown + " من القائمة لم تعد في الفهرس."}));
+  const ok = await dialog("قائمة تعريباتك", body, r.ready.length
+    ? [{text: "إلغاء", value: false}, {text: "ثبّت " + r.ready.length + " تعريب", value: true, cls: "primary"}]
+    : [{text: "حسناً", value: false, cls: "primary"}]);
+  if (!ok) return;
+  const res = await runJob("/api/install-all", null, {ids: r.ready.map((x) => x.id)});
+  if (res && (res.results || res.skipped)) {
+    dialog(res.ok ? "ثُبّتت تعريباتك" : "توقّف التثبيت عند أول مشكلة", [resultList(res)], [{text: "حسناً", value: true, cls: "primary"}]);
+  }
+}
+$("transfer").addEventListener("click", transferDialog);
 $("updateall").addEventListener("click", async () => {
   const list = S.games.filter((g) => g.status && g.status.update_available);
   const ul = el("ul");

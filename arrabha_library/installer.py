@@ -447,9 +447,14 @@ def status(game: dict) -> dict:
 
 
 # ---------------------------------------------------------------- install
-def _obtain_zip(game: dict) -> Path:
+def _obtain_zip(game: dict, patched: bool = True) -> Path:
+    """The verified zip: rebuilt from a kept version + a patch when the catalog offers one (``patched``), else the
+    whole zip (a local file, or downloaded with its mirrors)."""
     cap = game["size"] + SIZE_MARGIN
     jobs.step("download")
+    built = _try_patch(game) if patched else None
+    if built is not None:
+        return built
     local = game.get("zip_local")
     if local:
         p = Path(local)
@@ -457,7 +462,7 @@ def _obtain_zip(game: dict) -> Path:
             raise LibraryError("ملف التعريب غير موجود.", "missing_zip", local)
         if p.stat().st_size > cap:
             raise LibraryError(net.BIG_AR, "too_big", str(p.stat().st_size))
-        if sha256_file(p) != game["sha256"]:
+        if sha256_file(p) != (game.get("file_sha256") or game["sha256"]):    # a kept rebuilt zip: its own file sum
             raise LibraryError("ملف التعريب لا يطابق البصمة (sha256) في الفهرس، فرفضناه ولم نغيّر شيئاً.", "sha256")
         jobs.progress(p.stat().st_size, p.stat().st_size)
         return p
@@ -480,6 +485,63 @@ def _obtain_zip(game: dict) -> Path:
 
 
 MIRROR_AR = "تعذّر التنزيل من الرابط الأول، نجرب رابطاً احتياطياً…"
+
+
+def _kept_by_sha(gid: str) -> dict[str, tuple[Path, str]]:
+    """The kept zips of this game: {catalog sha256: (zip, the file's own sha256)}."""
+    out = {}
+    root = versions_root(gid)
+    for m in sorted(root.glob("*.json")) if root.is_dir() else []:
+        try:
+            meta = json.loads(m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        z = m.with_suffix(".zip")
+        if isinstance(meta, dict) and isinstance(meta.get("sha256"), str) and z.is_file():
+            out[meta["sha256"]] = (z, meta.get("file_sha256") or meta["sha256"])
+    return out
+
+
+def _try_patch(game: dict) -> Path | None:
+    """Only the changed files (catalog ``patches``) when the version a patch starts from is kept here; the new zip is
+    rebuilt and every file checked (arrabha_library/patch.py). None = download the whole zip as usual."""
+    from . import patch
+    kept = _kept_by_sha(game["id"]) if game.get("patches") else {}
+    for p in game.get("patches") or []:
+        k = kept.get(p["from_sha256"])
+        if k is None:
+            continue
+        dl = _dir("downloads")
+        try:
+            if sha256_file(k[0]) != k[1]:
+                continue
+            _need_space(dl, p["size"] + 2 * game["size"])
+            if p.get("local"):
+                src = Path(p["local"])
+                if sha256_file(src) != p["sha256"]:
+                    raise LibraryError("patch sha256", "sha256")
+            else:
+                src = net.fetch_file(p["url"], dl / f"{game['id']}.patch.zip", p["size"] + SIZE_MARGIN, p["sha256"])
+            out = patch.build(k[0], src, dl / f"{game['id']}.built.zip")
+            if not p.get("local"):
+                src.unlink(missing_ok=True)
+            jobs.note(PATCH_AR.format(got=_mb(p["size"]), full=_mb(game["size"])))
+            log.info("%s: rebuilt from a kept version + a %d-byte patch", game["id"], p["size"])
+            return out
+        except LibraryError as e:
+            if e.code in ("cancelled", "no_space"):
+                raise
+            log.warning("patch for %s not used (%s: %s): the whole zip instead", game["id"], e.code, e.detail)
+        except OSError as e:
+            log.warning("patch for %s not used (%s): the whole zip instead", game["id"], e)
+    return None
+
+
+PATCH_AR = "نزّلنا التغييرات فقط ({got} بدل {full})، وتحققنا من كل ملف."
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1048576:.1f} ميغابايت" if n < 10 << 20 else f"{n // 1048576} ميغابايت"
 
 
 def _parents(rel: str) -> list[str]:
@@ -936,7 +998,7 @@ def download_only(game: dict, folder: str | None = None) -> dict:
         raise LibraryError("المجلد المختار غير موجود.", "bad_folder", str(dest))
     if folder:
         _remember_download_folder(dest)
-    zpath = _obtain_zip(game)
+    zpath = _obtain_zip(game, patched=False)          # the user's copy: the published file itself
     base = f"{game['id']}-{game.get('version') or 'arabic'}"
     base = "".join(c if c.isalnum() or c in "-._" else "_" for c in base)
     target = dest / f"{base}.zip"
@@ -1196,15 +1258,18 @@ def _keep_version(game: dict, zpath: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     name = _vname(game.get("version", ""))
     z = root / (name + ".zip")
-    if not (z.is_file() and sha256_file(z) == game["sha256"]):
+    fsha = sha256_file(zpath)                      # == sha256, or a zip rebuilt from a patch (checked file by file)
+    if not (z.is_file() and sha256_file(z) == fsha):
         tmp = z.with_name(z.name + ".tmp")
         _fsync_copy(zpath, tmp)
-        if sha256_file(tmp) != game["sha256"]:
+        if sha256_file(tmp) != fsha:
             tmp.unlink(missing_ok=True)
             raise OSError("kept zip does not verify")
         os.replace(tmp, z)
     meta = {k: game.get(k) for k in ("id", "name_ar", "name_en", "store", "appid", "build_id", "tested_builds",
                                      "version", "install", "sha256", "size", "removal", "page")}
+    if fsha != game["sha256"]:
+        meta["file_sha256"] = fsha
     write_json(root / (name + ".json"), meta)
 
 
@@ -1227,7 +1292,7 @@ def rollback_version(game: dict, confirm_build: bool = False) -> dict:
         if prev is None:
             raise LibraryError("لا توجد نسخة سابقة محفوظة من هذا التعريب.", "no_previous")
         meta = prev["meta"]
-        if sha256_file(prev["path"]) != meta.get("sha256"):
+        if sha256_file(prev["path"]) != (meta.get("file_sha256") or meta.get("sha256")):
             raise LibraryError("النسخة السابقة المحفوظة تالفة، فلم نغيّر شيئاً.", "sha256")
         loc = locate(game)
         kept = {"tested_builds": meta.get("tested_builds"), "build_id": meta.get("build_id")}   # never the catalog's
@@ -1237,7 +1302,7 @@ def rollback_version(game: dict, confirm_build: bool = False) -> dict:
                                "build_differs",
                                f"game {(loc or {}).get('buildid')} kept {meta.get('tested_builds') or meta.get('build_id')}")
         old = dict(game, **{k: v for k, v in meta.items() if v is not None},
-                   zip_local=str(prev["path"]), zip_url=prev["path"].name)
+                   zip_local=str(prev["path"]), zip_url=prev["path"].name, patches=[])   # the kept zip as it is
         res = _update(old, True)                 # the build question was answered above
         res["message_ar"] = f"رجعنا إلى نسخة التعريب {prev['version']}. " + res.get("message_ar", "")
         return res

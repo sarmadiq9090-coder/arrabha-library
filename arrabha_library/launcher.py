@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -132,6 +133,13 @@ def running_url() -> str | None:
     return None
 
 
+def deep_game(link: str | None) -> str:
+    """The game id of ``arrabha://game/<id>`` (the site's «افتحه في مكتبة عرّبها»), or ''. Only shows that game's
+    details: a link never installs or changes anything."""
+    m = re.fullmatch(r"arrabha://game/([a-z0-9][a-z0-9-]{0,63})/?", str(link or "").strip(), re.IGNORECASE)
+    return m.group(1).lower() if m else ""
+
+
 def restore_all_cli(result: str | None) -> int:
     from . import catalog, installer
     try:                                  # the cache only: the uninstaller never waits for the network
@@ -149,7 +157,15 @@ def restore_all_cli(result: str | None) -> int:
     return 0 if r["ok"] else 1
 
 
+def link_only(argv: list[str]) -> list[str]:
+    """Opened from an arrabha:// link: only the link counts. Whatever else reached the command line (a crafted link
+    that broke out of its quotes) is dropped, so a web page can never pass --restore-all or any other option."""
+    links = [x for x in argv if str(x).strip().lower().startswith("arrabha:")]
+    return [links[0]] if links else argv
+
+
 def main(argv=None) -> int:
+    argv = link_only(list(sys.argv[1:] if argv is None else argv))
     ap = argparse.ArgumentParser(prog="arrabha_library", description="Arrabha Library")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--no-browser", action="store_true", help="start the server only (tests)")
@@ -157,7 +173,9 @@ def main(argv=None) -> int:
                     help="start with Windows: check for new / updated translations once a day, notify, exit")
     ap.add_argument("--restore-all", nargs="?", const="", metavar="RESULT_JSON",
                     help="remove every installed translation (the uninstaller runs this) and exit")
+    ap.add_argument("link", nargs="?", default="", help="arrabha://game/<id>: open the window on that game")
     a = ap.parse_args(argv)
+    shown = f"&game={deep_game(a.link)}" if deep_game(a.link) else ""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:                                   # our own log (the diagnostics file shows its last lines, scrubbed)
         from logging.handlers import RotatingFileHandler
@@ -193,7 +211,7 @@ def main(argv=None) -> int:
             return 2
         url = running_url()
         if url and not a.no_browser:
-            open_window(url)                  # the running instance: just show it
+            open_window(url + shown)          # the running instance: just show it (on the linked game)
         print(f"already running: {url.split('#', 1)[0] if url else '?'}", flush=True)   # never the token
         return 0
     try:
@@ -211,7 +229,7 @@ def main(argv=None) -> int:
             httpd.shutdown()
         threading.Thread(target=stopper, daemon=True).start()
         if not a.no_browser:
-            threading.Thread(target=watch, args=(open_window(f"{url}#t={TOKEN}"), QUIT), daemon=True).start()
+            threading.Thread(target=watch, args=(open_window(f"{url}#t={TOKEN}{shown}"), QUIT), daemon=True).start()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

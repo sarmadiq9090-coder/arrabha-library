@@ -24,6 +24,7 @@ from . import (
     counts,
     covers,
     diagnostics,
+    health,
     installer,
     jobs,
     news,
@@ -31,6 +32,7 @@ from . import (
     selfupdate,
     settings,
     storage,
+    transfer,
 )
 from .common import LibraryError, downloads_dir
 
@@ -460,6 +462,9 @@ def api_post(path: str, body: dict) -> dict:
         return _job("update-all", "", lambda: update_all(games))
     if path == "/api/install-all":
         games = [g for g in STATE.catalog()["games"] if catalog.matches(g, "")]
+        if isinstance(body.get("ids"), list):              # «انقل تعريباتي»: only the games of the list
+            want = {str(i) for i in body["ids"][:transfer.MAX_GAMES]}
+            games = [g for g in games if g["id"] in want]
         return _job("install-all", "", lambda: installer.install_all(games))
     if path == "/api/restore-all":
         names = {g["id"]: g["name_ar"] for g in STATE.catalog()["games"]}
@@ -539,6 +544,16 @@ def api_post(path: str, body: dict) -> dict:
         return r
     if path == "/api/popular":
         return {"ok": True, **popular.with_catalog(popular.load(body.get("refresh") is True), STATE.catalog()["games"])}
+    if path == "/api/export":                           # «احفظ قائمة تعريباتي»: ids, names, versions; nothing personal
+        out = Path(settings.load()["download_dir"] or downloads_dir())
+        r = transfer.export(STATE.catalog()["games"], installer.scan_journals()[0], out)
+        open_external(str(out))
+        return {"ok": True, **r}
+    if path == "/api/import":                           # the list from another PC: what it would install here
+        ids = transfer.parse(str(body.get("text") or ""))
+        return {"ok": True, **transfer.plan(ids, STATE.catalog()["games"], installer.status)}
+    if path == "/api/follow":                           # «أخبرني حين يصير معرّباً»: kept on this PC, nothing sent
+        return {"ok": True, "followed": popular.follow(str(body.get("name", "")), body.get("on") is True)}
     if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification
         j = jobs.JOBS.get(int(body.get("job", 0) or 0))
         if j is None or j.state == "running" or getattr(j, "notified", False):
@@ -757,6 +772,10 @@ def free_port() -> int:
 
 
 def make_server(port: int = 0) -> AppServer:
-    """Recover unfinished journals, then bind 127.0.0.1:<port>."""
+    """The self-check, recover unfinished journals, then bind 127.0.0.1:<port>."""
+    try:
+        health.check()
+    except Exception:  # noqa: BLE001 - a courtesy: never stops the app from opening
+        log.exception("self-check failed")
     STATE.recovered = installer.recover_all()
     return AppServer(("127.0.0.1", port or free_port()), Handler)

@@ -195,6 +195,26 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
     if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_ZIP:
         return None, "bad size"
     out["size"] = size
+    pats = g.get("patches", [])                 # only the changed files, from a kept version (arrabha_library/patch.py)
+    if not isinstance(pats, list) or len(pats) > 5:
+        return None, "patches must be a list of at most 5"
+    out["patches"] = []
+    for p in pats:
+        if not isinstance(p, dict):
+            return None, "bad patch"
+        pu, pn = p.get("url"), p.get("size")
+        if not all(isinstance(p.get(k), str) and _HEX64.match(p[k]) for k in ("from_sha256", "sha256")):
+            return None, "bad patch sha256"
+        if not isinstance(pn, int) or isinstance(pn, bool) or not 0 < pn <= size:
+            return None, "bad patch size"
+        q = {"from_sha256": p["from_sha256"].lower(), "sha256": p["sha256"].lower(), "size": pn, "url": pu}
+        if net.allowed_url(pu):
+            pass
+        elif origin == "file" and isinstance(pu, str) and not path_form(pu) and base_dir is not None:
+            q["local"] = str(Path(base_dir).joinpath(*pu.replace("\\", "/").split("/")))
+        else:
+            return None, "patch url must be https on an allowed host"
+        out["patches"].append(q)
     rem = g.get("removal")
     if not isinstance(rem, dict):
         return None, "removal must be an object"

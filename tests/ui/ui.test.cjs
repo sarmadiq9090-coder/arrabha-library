@@ -167,6 +167,80 @@ const TESTS = {
 };
 
 /* a second demo: the app announces a newer version of itself, and no game of the library is on this PC */
+const TESTS_NEW = {
+  async "keyboard: / goes to the search, ? opens the help on the shortcuts"(p) {
+    await p.locator("body").click({position: {x: 5, y: 5}});
+    await p.keyboard.press("/");
+    assert.equal(await p.evaluate(() => document.activeElement.id), "q");
+    await p.keyboard.type("x"); await p.keyboard.press("Escape");          // typing "/" or "?" in the search stays text
+    await p.locator("body").click({position: {x: 5, y: 5}});
+    await p.keyboard.press("Shift+Slash");
+    await waitFor(p, () => document.getElementById("dlg").open, "help");
+    assert.ok(await p.evaluate(() => document.querySelector('#dlg-body details[data-key="keys"]').open), "the shortcuts answer is open");
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+  async "an arrabha:// link opens that game's details (only after the page knows it)"(p) {
+    const base = new URL(p.url()).origin + "/#t=" + await p.evaluate(() => TOKEN);
+    await p.goto("about:blank");                                    // a new window, as the link opens
+    await p.goto(base + "&game=cat-mail-co"); await p.waitForTimeout(1500);
+    let s = await dlgState(p);
+    assert.ok(s.open && s.title.length > 0, "details shown: " + JSON.stringify(s));
+    assert.ok(await p.locator('#dlg-body [data-act="share"]').count(), "share button in the details");
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+    await p.goto("about:blank");
+    await p.goto(base + "&game=no-such-game"); await p.waitForTimeout(1500);
+    assert.ok(!(await dlgState(p)).open, "an unknown id opens nothing");
+    assert.ok(await p.locator(".toast.bad").count(), "and says so");
+    await p.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+  },
+  async "follow a requested game: a toggle in «الأكثر طلباً», remembered"(p) {
+    await p.click("#popular"); await waitFor(p, () => document.getElementById("dlg").open, "popular");
+    const b = p.locator("#dlg-body button.follow").first();
+    assert.equal(await b.getAttribute("aria-pressed"), "false");
+    await b.click(); await p.waitForTimeout(300);
+    assert.equal(await b.getAttribute("aria-pressed"), "true");
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+    await p.click("#popular"); await waitFor(p, () => document.getElementById("dlg").open, "popular again");
+    assert.equal(await p.locator("#dlg-body button.follow").first().getAttribute("aria-pressed"), "true", "remembered");
+    await p.locator("#dlg-body button.follow").first().click(); await p.waitForTimeout(300);
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+  async "move my translations: save the list, then open it (the plan, nothing installed without a press)"(p) {
+    await p.click("#transfer"); await waitFor(p, () => document.getElementById("dlg").open, "transfer");
+    await p.locator("#dlg-actions button", {hasText: "احفظ"}).click(); await p.waitForTimeout(500);
+    assert.ok(await p.locator(".toast", {hasText: "حفظنا قائمة"}).count(), "saved");
+    const list = JSON.stringify({app: "arrabha-library", format: 1, games: [{id: "cat-mail-co"}, {id: "click-the-button"}, {id: "gone"}]});
+    await p.click("#transfer"); await waitFor(p, () => document.getElementById("dlg").open, "transfer 2");
+    const chooser = p.waitForEvent("filechooser");
+    await p.locator("#dlg-actions button", {hasText: "افتح قائمة"}).click();
+    await (await chooser).setFiles({name: "list.json", mimeType: "application/json", buffer: Buffer.from(list)});
+    await waitFor(p, () => document.getElementById("dlg").open && /قائمة تعريباتك/.test(document.getElementById("dlg-title").textContent), "plan");
+    const body = await p.locator("#dlg-body").textContent();
+    assert.ok(/مثبّتة هنا/.test(body) && /لم تعد في الفهرس/.test(body), body);
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+};
+
+const TESTS_BIG = {
+  async "a big catalog (1000 games): fast first paint, covers only near the screen, quick search"(p) {
+    let covers = 0;
+    await p.route("**/api/cover/**", (r) => { covers++; r.fulfill({status: 404, body: ""}); });
+    const t = Date.now();
+    await p.reload();
+    await waitFor(p, () => document.querySelectorAll(".card").length > 1000, "1000 cards", 20000);
+    const ms = Date.now() - t;
+    await p.evaluate(() => { const d = document.getElementById("dlg"); if (d.open) d.close(); });
+    await p.waitForTimeout(1000);
+    assert.ok(ms < 6000, "first paint took " + ms + " ms");
+    assert.ok(covers < 100, covers + " cover requests (lazy loading)");
+    const t2 = Date.now();
+    await p.fill("#q", "رقم 5");
+    await waitFor(p, () => document.querySelectorAll(".card").length === 111, "search result", 10000);
+    assert.ok(Date.now() - t2 < 3000, "search took " + (Date.now() - t2) + " ms");
+    console.log("     (first paint " + ms + " ms, " + covers + " covers, search " + (Date.now() - t2) + " ms)");
+  },
+};
+
 const TESTS2 = {
   async "nothing of the library on this PC: the reasons and what to do"(p) {
     await waitFor(p, () => !document.getElementById("nogames").hidden, "no-games screen");
@@ -214,7 +288,8 @@ async function run(tests, extra) {
 }
 
 (async () => {
-  const failed = await run(TESTS) + await run(TESTS2, ["--installed", "", "--no-games", "--app-update"]);
+  const failed = await run(Object.assign({}, TESTS, TESTS_NEW)) + await run(TESTS2, ["--installed", "", "--no-games", "--app-update"])
+    + await run(TESTS_BIG, ["--installed", "", "--many", "1000"]);
   console.log(failed ? failed + " failed" : "all passed");
   process.exit(failed ? 1 : 0);
 })();
