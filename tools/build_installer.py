@@ -272,7 +272,7 @@ def main(argv=None) -> int:
     ap.add_argument("--fetch-python", action="store_true", help="download the pinned embeddable Python if missing")
     ap.add_argument("--iss-only", action="store_true", help="only write the .iss (template check)")
     a = ap.parse_args(argv)
-    return build(Path(a.out), a.ref, a.fetch_python, a.iss_only)
+    return build(Path(a.out).resolve(), a.ref, a.fetch_python, a.iss_only)
 
 
 if __name__ == "__main__":
