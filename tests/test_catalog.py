@@ -1,13 +1,11 @@
 import json
 import os
-import time
 import unittest
 from unittest import mock
 
-from fixtures import LibCase
-
 from arrabha_library import catalog, counts, net
 from arrabha_library.common import LibraryError, fold
+from fixtures import LibCase
 
 
 class Catalog(LibCase):

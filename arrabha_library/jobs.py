@@ -14,7 +14,7 @@ STEPS = ("download", "verify", "backup", "install")
 _local = threading.local()
 _ids = itertools.count(1)
 _lock = threading.Lock()
-JOBS: dict[int, "Job"] = {}
+JOBS: dict[int, Job] = {}
 
 
 class Job:
@@ -26,6 +26,7 @@ class Job:
         self.total = 0
         self.state = "running"            # running | done | error
         self.result: dict | None = None
+        self.notified = False             # «انتهت العملية» was shown as a Windows notification (window minimised)
         self.cancel = threading.Event()
         self.cancellable = True
         self.started = time.time()
@@ -138,7 +139,7 @@ def start(kind: str, gid: str, fn) -> Job:
         except LibraryError as e:
             job.result = {"ok": False, "code": e.code, "message_ar": e.ar}
             job.state = "error"
-        except Exception as e:  # noqa: BLE001 - the page gets a plain Arabic line, never a traceback
+        except Exception:  # noqa: BLE001 - the page gets a plain Arabic line, never a traceback
             import logging
             logging.getLogger("arrabha_library").exception("job %s failed", kind)
             job.result = {"ok": False, "code": "internal",

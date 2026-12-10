@@ -5,9 +5,9 @@ import hashlib
 import http.client
 import json
 import logging
+import os
 import re
 import time
-import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -32,7 +32,7 @@ BIG_AR = "الملف أكبر من الحجم المذكور في الفهرس،
 API_HOST = "api.github.com"          # download counts only (counts.py), never a file download
 
 
-def allowed_url(url: str, hosts: frozenset = ALLOWED_HOSTS) -> bool:
+def allowed_url(url: object, hosts: frozenset = ALLOWED_HOSTS) -> bool:
     """https, an allowed host exactly, no credentials, no port other than 443."""
     if not isinstance(url, str) or len(url) > 2048:
         return False

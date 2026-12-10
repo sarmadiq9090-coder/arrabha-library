@@ -4,13 +4,13 @@ import os
 import subprocess
 import sys
 import threading
+import unittest
 from pathlib import Path
 from unittest import mock
 
-from fixtures import APPID, V1, V2, LibCase, tree
-
 from arrabha_library import diagnostics, installer, launcher, net, server
 from arrabha_library.common import LibraryError
+from fixtures import APPID, V1, V2, LibCase, tree
 
 
 class UpdateOrder(LibCase):
@@ -257,6 +257,7 @@ class RealCatalog(LibCase):
         if not self.REAL.is_file():
             self.skipTest("site repo not here")
         import json
+
         from arrabha_library import catalog
         data = json.loads(self.REAL.read_text(encoding="utf-8"))
         games, skipped = catalog.parse(data, "url")
@@ -267,12 +268,11 @@ class RealCatalog(LibCase):
             self.assertTrue(all(g["report_url"] == data["report_url"] for g in games))
 
 
-import unittest
-
 
 class DetectNoSlash(unittest.TestCase):
     def test_folder_without_trailing_slash_is_found(self):
         import tempfile
+
         from arrabha_library import installer
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "Game_Data").mkdir()

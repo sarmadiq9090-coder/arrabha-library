@@ -4,10 +4,21 @@ Microsoft Store copies, the storage screen, «طريقة التفعيل» (enabl
 from pathlib import Path
 from unittest import mock
 
-from fixtures import APPID, LibCase, sha
-
-from arrabha_library import VERSION, catalog, changes, installer, jobs, news, selfupdate, server, settings, storage, stores
+from arrabha_library import (
+    VERSION,
+    catalog,
+    changes,
+    installer,
+    jobs,
+    news,
+    selfupdate,
+    server,
+    settings,
+    storage,
+    stores,
+)
 from arrabha_library.common import LibraryError
+from fixtures import APPID, LibCase, sha
 
 
 class StoreReverted(LibCase):

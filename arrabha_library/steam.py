@@ -45,7 +45,7 @@ def libraries() -> list[Path]:
                 roots += [Path(p) for p in _vdf_paths(t)]
             except OSError:
                 pass
-    out = []
+    out: list[Path] = []
     for r in roots:
         sa = r if r.name.lower() == "steamapps" else r / "steamapps"
         key = os.path.normcase(os.path.abspath(sa))
@@ -56,7 +56,7 @@ def libraries() -> list[Path]:
 
 def parse_acf(text: str) -> dict:
     """Top-level string keys of an appmanifest (appid, installdir, buildid, name ...)."""
-    out = {}
+    out: dict[str, str] = {}
     for m in re.finditer(r'^\s*"(\w+)"\s+"([^"]*)"', text, re.MULTILINE):
         out.setdefault(m.group(1).lower(), m.group(2))
     return out
@@ -95,7 +95,7 @@ def tasklist() -> str | None:
 
 
 def exe_names(folder: Path) -> set[str]:
-    names = set()
+    names: set[str] = set()
     for _root, _dirs, fs in os.walk(str(folder), onerror=lambda _e: None):
         names.update(f.lower() for f in fs if f.lower().endswith(".exe"))
     return names

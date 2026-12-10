@@ -1,12 +1,12 @@
 """The local page server: 127.0.0.1 only, Host / Origin / Sec-Fetch-Site checked on every request, JSON API."""
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import mimetypes
 import os
 import re
-import hmac
 import secrets
 import socket
 import subprocess
@@ -16,12 +16,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import VERSION, catalog, changes, counts, covers, diagnostics, installer, jobs, news, selfupdate, settings, storage
+from . import (
+    VERSION,
+    catalog,
+    changes,
+    common,
+    counts,
+    covers,
+    diagnostics,
+    installer,
+    jobs,
+    news,
+    popular,
+    selfupdate,
+    settings,
+    storage,
+)
 from .common import LibraryError, downloads_dir
 
 log = logging.getLogger("arrabha_library")
 WEB = Path(__file__).resolve().parent / "web"
-STATIC = {"app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
+STATIC = {"core.js", "screens.js", "cards.js", "app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
           "fonts/OFL-Lalezar.txt", "fonts/OFL-Mada.txt"}
 CSP = ("default-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -61,6 +76,8 @@ class State:
                 self.cat = cat
                 self.status.clear()
             threading.Thread(target=self._counts, args=(list(cat["games"]),), daemon=True).start()
+            if WARM_COVERS:
+                threading.Thread(target=covers.warm, args=(list(cat["games"]),), daemon=True).start()
             return cat
 
     def _counts(self, games):
@@ -104,6 +121,7 @@ class State:
 
 
 STATE = State()
+WARM_COVERS = True                       # tests turn the background picture fetch off
 INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
 QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
 DOWNLOADED: dict[str, str] = {}          # gid -> the path of its last saved zip («افتح المجلد» on the card)
@@ -236,20 +254,8 @@ def app_news() -> list[dict]:
     return out
 
 
-MAX_PATH_CHARS = 259                     # MAX_PATH (260) minus the terminating NUL
-
-
-def long_paths_enabled() -> bool:
-    """Windows' «LongPathsEnabled» (off by default): only then may a file path be longer than 259 characters.
-    Elsewhere (tests on Linux) there is no such limit."""
-    if os.name != "nt":
-        return True
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
-            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
-    except OSError:
-        return False
+MAX_PATH_CHARS = common.MAX_PATH_CHARS   # names kept here: precheck reads (and tests patch) server.<name>
+long_paths_enabled = common.long_paths_enabled
 
 
 def _not_writable(game_dir: Path, rels: list[str]) -> str:
@@ -531,6 +537,17 @@ def api_post(path: str, body: dict) -> dict:
         if r.get("started"):                 # the installer replaces our files: get out of its way
             threading.Timer(1.5, QUIT.set).start()
         return r
+    if path == "/api/popular":
+        return {"ok": True, **popular.with_catalog(popular.load(body.get("refresh") is True), STATE.catalog()["games"])}
+    if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification
+        j = jobs.JOBS.get(int(body.get("job", 0) or 0))
+        if j is None or j.state == "running" or getattr(j, "notified", False):
+            return {"ok": False}
+        j.notified = True
+        r = j.result if isinstance(j.result, dict) else {}
+        text = str(r.get("message_ar") or ("تمّت العملية." if j.state == "done" else "لم تكتمل العملية."))[:200]
+        threading.Thread(target=news.notify, args=("مكتبة عرّبها", text), daemon=True).start()
+        return {"ok": True}
     if path == "/api/news-dismiss":
         news.dismiss()
         return {"ok": True}
@@ -545,7 +562,9 @@ def api_post(path: str, body: dict) -> dict:
         name = str(body.get("name", "")).strip()
         if not 2 <= len(name) <= 120:
             raise LibraryError("اكتب اسم اللعبة أولاً.", "no_name")
-        url = catalog.request_url(name, STATE.catalog().get("report_base"))
+        # the site's request page with the name filled in: no account needed (a GitHub issue only when asked for)
+        url = (catalog.request_url(name, STATE.catalog().get("report_base")) if body.get("via") == "github"
+               else popular.request_page(name))
         if body.get("open") is True:
             open_external(url)
         return {"ok": True, "url": url}
@@ -610,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
                 log.warning("slow request: %s %s took %.1f s", getattr(self, "command", ""), path[:80], dt)
 
     def _host_ok(self) -> bool:
-        port = self.server.server_address[1]
+        port = self.server.server_address[1]  # type: ignore[index]  # an (host, port) tuple: AF_INET
         if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return False
         origin = self.headers.get("Origin")

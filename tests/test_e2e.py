@@ -12,9 +12,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
-from fixtures import LibCase, tree
-
 from arrabha_library import server
+from fixtures import LibCase, tree
 
 REPO = Path(__file__).resolve().parent.parent
 

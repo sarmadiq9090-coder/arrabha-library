@@ -9,6 +9,16 @@ const path = require("path");
 const assert = require("assert");
 
 const REPO = path.resolve(__dirname, "..", "..");
+/* axe-core (accessibility rules, WCAG 2.2 A/AA): installed next to Playwright (CI: tests.yml); skipped with a note if missing */
+let AXE = null;
+try { AXE = fs.readFileSync(require.resolve("axe-core/axe.min.js", {paths: [__dirname, process.cwd()]}), "utf8"); } catch (e) { AXE = null; }
+async function axeCheck(p, label) {
+  if (!AXE) return [];
+  await p.evaluate(AXE);                                   // DevTools evaluation: not blocked by the page's CSP
+  const v = await p.evaluate(async () => (await axe.run(document, {resultTypes: ["violations"]})).violations
+    .map((x) => x.id + " (" + x.impact + "): " + x.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")));
+  return v.map((x) => label + ": " + x);
+}
 const PY = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
 
 async function startDemo(extra = ["--installed", "click-the-button"]) {
@@ -93,6 +103,44 @@ const TESTS = {
     const rows = await p.locator(".store-list li").allTextContents();
     assert.ok(rows.some((t) => /النسخة الاحتياطية/.test(t) && /تبقى/.test(t)), JSON.stringify(rows));
     await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+  async "most requested: the list, «معرّبة الآن» for a game in the library"(p) {
+    await p.click("#popular");
+    await waitFor(p, () => document.getElementById("dlg").open && document.querySelector("#dlg-body .store-list"), "popular dialog");
+    const rows = await p.locator("#dlg-body .store-list li").allTextContents();
+    assert.ok(/Silksong/.test(rows[0]) && /أريدها أيضاً/.test(rows[0]), JSON.stringify(rows));
+    assert.ok(rows.some((t) => /Cat Mail Co\./.test(t) && /معرّبة الآن/.test(t)), JSON.stringify(rows));
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+  async "thanks to the translators lists who made what"(p) {
+    await p.click("#thanks");
+    await waitFor(p, () => document.getElementById("dlg").open, "thanks dialog");
+    assert.match(await p.textContent("#dlg-body"), /فريق عرّبها[\s\S]*شركة بريد القطط/);
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+  async "sort: what needs you first"(p) {
+    await p.selectOption("#sort", "status"); await p.waitForTimeout(200);
+    const first = await p.evaluate(() => document.querySelector("#mine-grid .card").dataset.id);
+    assert.ok(first, "a card");
+    await p.selectOption("#sort", ""); await p.waitForTimeout(200);
+  },
+  async "accessibility (axe-core): the page and every window, light and dark"(p) {
+    if (!AXE) { console.log("     (axe-core not installed: skipped)"); return; }
+    const bad = [];
+    for (const scheme of ["light", "dark"]) {
+      await p.emulateMedia({colorScheme: scheme}); await p.waitForTimeout(150);
+      bad.push(...await axeCheck(p, "main " + scheme));
+      for (const b of ["#help", "#storage", "#popular", "#thanks", "#settings"]) {
+        await p.click(b); await p.waitForTimeout(400);
+        bad.push(...await axeCheck(p, b + " " + scheme));
+        await p.click("#dlg-x"); await p.waitForTimeout(150);
+      }
+      await p.locator('.card[data-id="cat-mail-co"] [data-act="details"]').first().click(); await p.waitForTimeout(300);
+      bad.push(...await axeCheck(p, "details " + scheme));
+      await p.click("#dlg-x"); await p.waitForTimeout(150);
+    }
+    await p.emulateMedia({colorScheme: "light"});
+    assert.deepStrictEqual(bad, []);
   },
   async "a Game Pass copy is explained on its card"(p) {
     const t = await p.locator('.card[data-id="sardoinky"] .result').first().textContent();

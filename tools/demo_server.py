@@ -134,7 +134,13 @@ def main() -> int:
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
                       ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"),
                       ARRABHA_XBOX_DIRS=str(Path(a.dir) / "xbox"))
-    from arrabha_library import catalog, installer, jobs, net, server, steam
+    from arrabha_library import catalog, installer, jobs, net, popular, server, steam
+    server.WARM_COVERS = False           # demo only: no picture fetch in the background
+    fake_list = popular.clean({"updated": "2026-12-09", "requests": [   # demo only: the requests list is not fetched
+        {"name": "Hollow Knight: Silksong", "count": 12, "latest": "2026-12-09"},
+        {"name": "Cat Mail Co.", "count": 4, "latest": "2026-12-01"},
+        {"name": "Hades II", "count": 2, "latest": "2026-11-20"}]})
+    popular.load = lambda refresh=False, now=None: dict(fake_list, offline=False)
     if a.app_update:                     # demo only: the "download" of the installer is local
         def fake_fetch(url, dest, cap, sha256):
             for i in range(1, 11):

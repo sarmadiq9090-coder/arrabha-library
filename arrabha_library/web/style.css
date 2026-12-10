@@ -262,7 +262,7 @@ input[type=checkbox]:not(:checked){border-radius:4px}
 .kv{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s4);margin:0;font-size:var(--t-small)}
 .kv dt{color:var(--soft)}
 .kv dd{margin:0}
-.actions .ghost[data-act="details"]{margin-inline-start:auto}
+.actions .act2{display:flex;gap:var(--s2);align-items:center;margin-inline-start:auto}
 
 /* the version line on the card */
 .compat{display:flex;gap:var(--s1);align-items:center;margin:0;font-size:var(--t-small);font-weight:600}

@@ -25,7 +25,7 @@ def epic_dir() -> Path:
 
 def epic_games() -> dict[str, dict]:
     """AppName -> {dir, name}. Unreadable manifests are skipped."""
-    out = {}
+    out: dict[str, dict] = {}
     d = epic_dir()
     try:
         items = sorted(d.glob("*.item"))
@@ -136,7 +136,7 @@ def xbox_games(now: float | None = None) -> dict[str, str]:
     roots = xbox_roots()
     if _XBOX["roots"] == roots and 0 <= now - _XBOX["t"] < XBOX_TTL:
         return _XBOX["dirs"]
-    out = {}
+    out: dict[str, str] = {}
     for root in roots:
         try:
             for d in list(root.iterdir())[:500]:

@@ -42,7 +42,8 @@ def _need(lib: dict | None) -> dict:
 def ready(lib: dict | None) -> bool:
     """The installer of ``lib`` is already downloaded and checked."""
     try:
-        p = target(_need(lib))
+        lib = _need(lib)
+        p = target(lib)
         return p.is_file() and p.stat().st_size == lib["size"] and sha256_file(p) == lib["sha256"]
     except (OSError, LibraryError):
         return False

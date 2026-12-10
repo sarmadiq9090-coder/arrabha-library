@@ -8,6 +8,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 from . import VERSION, ed25519, net
@@ -269,9 +270,10 @@ def library_notice(data, ours: str) -> dict | None:
     if semver(v) is None or not net.allowed_url(url) or (sha and not (isinstance(sha, str) and _HEX64.match(sha))):
         log.warning("catalog library notice ignored: invalid")
         return None
-    if semver(ours) is None or semver(v) <= semver(ours):
+    new, cur = semver(v), semver(ours)
+    if new is None or cur is None or new <= cur:
         return None
-    out = {"version": v, "url": url, "sha256": (sha or "").lower(), "download": "", "size": 0, "changes_ar": []}
+    out: dict[str, Any] = {"version": v, "url": url, "sha256": (sha or "").lower(), "download": "", "size": 0, "changes_ar": []}
     dl, size = lib.get("download", ""), lib.get("size")
     if dl or size is not None:                # all three or nothing: a download without its size + sha256 is ignored
         if (net.allowed_url(dl) and str(dl).lower().split("?", 1)[0].endswith(".exe") and sha
@@ -400,7 +402,8 @@ def load(src: str | None = None) -> dict:
 
 
 def _load(src: str) -> dict:
-    res = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "", "source": src,
+    res: dict[str, Any] = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "",
+           "source": src,
            "library": None}
     if src.lower().startswith(("https://", "http://")):
         try:

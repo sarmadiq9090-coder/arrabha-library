@@ -29,7 +29,7 @@ def size_of(p: Path) -> int:
         except OSError:
             return 0
     total = 0
-    for root, dirs, files in os.walk(p, followlinks=False):
+    for root, _dirs, files in os.walk(p, followlinks=False):
         for f in files:
             try:
                 total += os.lstat(os.path.join(root, f)).st_size

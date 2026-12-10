@@ -10,10 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fixtures import LibCase
-
 from arrabha_library import catalog, ed25519, net
 from arrabha_library.common import LibraryError
+from fixtures import LibCase
 
 REPO = Path(__file__).resolve().parent.parent
 URL = "https://fastkiwi.app/data/arabic-games.json"
@@ -278,7 +277,7 @@ class KeyTool(unittest.TestCase):
         self.assertEqual(base64.b64decode(pub, validate=True), ed25519.public_key(base64.b64decode(seed)))
 
         cat = self.tmp / "arabic-games.json"
-        cat.write_bytes('{"version": 1, "games": []}\r\n'.encode())
+        cat.write_bytes(b'{"version": 1, "games": []}\r\n')
         r = self.run_tool("sign", str(cat))
         self.assertNotEqual(r.returncode, 0)                              # no key in the env
         r = self.run_tool("sign", str(cat), env={"CATALOG_SIGNING_KEY": seed})
@@ -299,7 +298,7 @@ class KeyTool(unittest.TestCase):
         self.assertEqual(self.run_tool("verify", str(cat), pub, str(self.tmp / "missing.sig")).returncode, 1)
 
         # the app accepts what the tool signed
-        cat.write_bytes('{"version": 1, "games": []}\r\n'.encode())
+        cat.write_bytes(b'{"version": 1, "games": []}\r\n')
         self.run_tool("sign", str(cat), env={"CATALOG_SIGNING_KEY": seed})
         with mock.patch.object(catalog, "CATALOG_PUBKEYS", (pub,)):
             self.assertTrue(catalog.check_signature(cat.read_bytes(), sigp.read_text()))

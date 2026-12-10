@@ -1,13 +1,11 @@
 """Fixes from an external QC report: recovery vs a running game, rollback_version's build check, an update cut off
 between the removal and the new install, a failed launch in «العب بالإنجليزية», a re-published zip (new sha256)."""
 import shutil
-from pathlib import Path
 from unittest import mock
-
-from fixtures import APPID, V2, LibCase, tree
 
 from arrabha_library import installer
 from arrabha_library.common import LibraryError
+from fixtures import APPID, V2, LibCase, tree
 
 GAME_RUNS = '"fakegame.exe","5","Console","1","1 K"\n'
 STEAM_RUNS = '"steam.exe","9","Console","1","1 K"\n'

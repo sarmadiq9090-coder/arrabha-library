@@ -1,0 +1,27 @@
+# Code checks (CI: .github/workflows/tests.yml, job "lint"). The app itself has no dependencies (stdlib only).
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+# real errors (pyflakes, syntax), bug patterns (bugbear), modern syntax, import order
+select = ["E4", "E7", "E9", "F", "B", "UP", "I", "PLE"]
+ignore = [
+    "B904",     # raise ... from inside except: the Arabic messages are raised on purpose without the inner chain
+    "PLE2502",  # bidirectional characters: the Arabic UI strings and the RTL tests use them on purpose
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E731", "B023"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["arrabha_library", "fixtures"]
+
+[tool.mypy]
+python_version = "3.12"
+platform = "win32"                # the app runs on Windows only (winreg, msvcrt, os.startfile)
+files = ["arrabha_library"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true

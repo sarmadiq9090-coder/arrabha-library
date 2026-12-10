@@ -8,10 +8,9 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from fixtures import APPID, V1, V2, LibCase, tree
-
 from arrabha_library import catalog, covers, diagnostics, installer, net
 from arrabha_library.common import LibraryError
+from fixtures import APPID, V1, V2, LibCase, tree
 
 STEAM_RUNNING = '"steam.exe","9","Console","1","1 K"\n'
 

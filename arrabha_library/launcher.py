@@ -4,6 +4,7 @@ step."""
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -46,6 +47,7 @@ def edge_args(edge: str, url: str) -> list[str]:
     prof = home() / "window" / "edge"
     return [edge, f"--app={url}", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
             "--disable-sync", "--lang=ar", "--window-size=1180,820",
+            "--disk-cache-size=33554432",    # the window's own Edge profile never keeps more than 32 MiB of cache
             # the page's 10 s heartbeat must keep running while the window is minimised or covered
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
             "--disable-backgrounding-occluded-windows",
@@ -159,6 +161,7 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:                                   # our own log (the diagnostics file shows its last lines, scrubbed)
         from logging.handlers import RotatingFileHandler
+
         from .diagnostics import log_file
         fh = RotatingFileHandler(log_file(), maxBytes=512 << 10, backupCount=1, encoding="utf-8")
         fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
@@ -166,7 +169,8 @@ def main(argv=None) -> int:
     except OSError:
         pass
     try:
-        sys.stdout.reconfigure(encoding="utf-8")
+        if isinstance(sys.stdout, io.TextIOWrapper):  # None under pythonw
+            sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
         pass
     lock = InstanceLock()

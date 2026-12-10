@@ -6,10 +6,9 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from fixtures import APPID, V1, V2, LibCase, tree
-
 from arrabha_library import catalog, covers, installer, net, news, settings, stores
 from arrabha_library.common import LibraryError
+from fixtures import APPID, V2, LibCase, tree
 
 JPEG = b"\xff\xd8\xff\xe0" + b"j" * 500
 
@@ -110,8 +109,9 @@ class Background(LibCase):
         self.assertEqual([x["id"] for x in r["items"]], ["fake-game"])   # «third» is known now: told once
 
     def test_launcher_background_flag(self):
-        from arrabha_library import launcher
         import logging
+
+        from arrabha_library import launcher
         lg = logging.getLogger("arrabha_library")
         before = list(lg.handlers)
         try:

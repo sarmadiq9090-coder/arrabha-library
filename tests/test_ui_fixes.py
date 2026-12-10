@@ -8,11 +8,11 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from fixtures import APPID, V2, LibCase
 from test_batch2 import JPEG, FakeResp
 
 from arrabha_library import common, covers, installer, jobs, net, server
 from arrabha_library.common import LibraryError
+from fixtures import APPID, V2, LibCase
 
 HASHED = f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{APPID}/abc123/header.jpg?t=1"
 

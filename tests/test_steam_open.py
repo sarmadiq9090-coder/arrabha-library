@@ -1,10 +1,9 @@
 """Steam may stay open: a write is allowed while Steam runs as long as the game's appmanifest says it is fully installed
 with no update pending (StateFlags 4); Steam updating / downloading it refuses with ``steam_busy``; an appmanifest
 without StateFlags keeps the old answer (close Steam)."""
-from fixtures import APPID, LibCase, tree
-
 from arrabha_library import installer, steam
 from arrabha_library.common import LibraryError
+from fixtures import APPID, LibCase, tree
 
 STEAM_RUNS = '"steam.exe","9","Console","1","1 K"\n'
 STEAM_AND_GAME = STEAM_RUNS + '"fakegame.exe","5","Console","1","1 K"\n'

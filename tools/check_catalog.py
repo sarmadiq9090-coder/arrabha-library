@@ -199,7 +199,7 @@ def run(path: Path, download: bool = False, base_dir: Path | None = None, out=No
 
     by_index = {}
     valid_i = [i for i in range(min(len(raws), catalog.MAX_GAMES)) if i not in {s["index"] for s in skipped}]
-    for i, g in zip(valid_i, games):
+    for i, g in zip(valid_i, games, strict=False):   # entries past MAX_GAMES are not paired
         by_index[g["id"]] = raws[i]
 
     with tempfile.TemporaryDirectory(prefix="check-catalog-") as t:

@@ -139,3 +139,39 @@ def _cached(gid: str, urls: list[str], now: float | None, appid: str = "") -> tu
         except OSError:
             pass
     return got
+
+# ---------------------------------------------------------------- warm-up and clean-up
+PRUNE_S = 30 * 86400
+_WARM = threading.Lock()
+
+
+def prune(now: float | None = None) -> int:
+    """Pictures not refreshed for 30 days (games gone from the catalog): deleted. Returns the count."""
+    now = time.time() if now is None else now
+    n = 0
+    with _LOCK:
+        for f in list(_dir().iterdir()):
+            try:
+                if f.is_file() and now - f.stat().st_mtime > PRUNE_S:
+                    f.unlink()
+                    n += 1
+            except OSError:
+                continue
+    return n
+
+
+def warm(games: list[dict]) -> None:
+    """In the background after the catalog loads: fetch the covers not cached yet, one at a time, so the next scroll
+    (and the next start) shows them at once. One warm-up at a time; a failure is only logged."""
+    if not _WARM.acquire(blocking=False):
+        return
+    try:
+        prune()
+        for g in games:
+            if candidates(g) or g.get("store") == "steam":
+                try:
+                    get(g)
+                except Exception:  # noqa: BLE001 - a picture never matters enough to stop
+                    log.info("cover warm-up of %s failed", g.get("id"), exc_info=True)
+    finally:
+        _WARM.release()

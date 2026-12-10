@@ -12,6 +12,7 @@ from fixtures import V1, LibCase, make_zip, sha
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 import check_catalog  # noqa: E402
+
 from arrabha_library import net  # noqa: E402
 from arrabha_library.common import LibraryError  # noqa: E402
 

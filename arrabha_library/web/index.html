@@ -42,6 +42,7 @@
       <option value="newest">الأحدث</option>
       <option value="downloads">الأكثر تنزيلاً</option>
       <option value="az">الاسم (أ–ي)</option>
+      <option value="status">ما يحتاج انتباهك أولاً</option>
     </select>
     <label for="show">اعرض</label>
     <select id="show">
@@ -84,6 +85,8 @@
 
 <footer class="foot">
   <a id="request" href="https://fastkiwi.app/ar/games/requests/">اطلب تعريب لعبة</a>
+  <button id="popular" class="linkish" type="button">الأكثر طلباً</button>
+  <button id="thanks" class="linkish" type="button">شكراً للمعرّبين</button>
   <button id="diag" class="linkish" type="button">أنشئ ملف تشخيص</button>
   <button id="storage" class="linkish" type="button">مساحة التخزين</button>
   <button id="restoreall" class="linkish" type="button">أزل كل التعريبات</button>
@@ -103,6 +106,9 @@
 </dialog>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="/static/core.js"></script>
+<script src="/static/screens.js"></script>
+<script src="/static/cards.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

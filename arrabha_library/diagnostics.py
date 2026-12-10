@@ -52,11 +52,11 @@ def scrub(text: str) -> str:
     for v in sorted(set(_game_roots()), key=len, reverse=True):
         for form in {v, v.replace("\\", "/"), v.replace("\\", "\\\\")}:
             text = re.sub(re.escape(form), "<GAME>", text, flags=re.IGNORECASE)
-    subs = set()
+    subs: set[str] = set()
     for k in ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP"):
-        v = os.environ.get(k)
-        if v and len(v) > 3:
-            subs.add(v)
+        ev = os.environ.get(k)
+        if ev and len(ev) > 3:
+            subs.add(ev)
     try:
         subs.add(str(Path.home()))
     except RuntimeError:

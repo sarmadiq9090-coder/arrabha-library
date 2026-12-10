@@ -41,7 +41,9 @@ def _recover_x(y: int, sign: int) -> int | None:
     return x
 
 
-_BX = _recover_x(_BY, 0)
+_bx = _recover_x(_BY, 0)
+assert _bx is not None
+_BX: int = _bx
 B = (_BX, _BY, 1, _BX * _BY % P)
 
 

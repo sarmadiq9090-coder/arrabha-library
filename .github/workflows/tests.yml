@@ -41,9 +41,24 @@ jobs:
           python -m pytest -q tests --ignore=tests/test_e2e.py
           --deselect tests/test_batch3.py::Background::test_launcher_background_flag
 
+  lint:
+    # ruff (errors, bug patterns, imports) and mypy (types); settings in pyproject.toml. Pinned: a new release never
+    # turns the build red on its own.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.16.9 mypy==2.3.1
+      - run: ruff check .
+      - run: mypy
+
   ui:
     # The page in a real browser on the demo's fake data (tests/ui/ui.test.cjs): the guide, chained dialogs,
-    # the pre-install check, the manual steps, the filters.
+    # the pre-install check, help, storage, the manual steps, the filters, the app's update, and axe-core
+    # accessibility rules on the page and every window (light and dark).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -56,7 +71,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-save --prefix tests/ui playwright@1.63.0
+      - run: npm install --no-save --prefix tests/ui playwright@1.63.0 axe-core@4.14.1
       - run: npx --prefix tests/ui playwright install --with-deps chromium
       - run: node tests/ui/ui.test.cjs
         env:
