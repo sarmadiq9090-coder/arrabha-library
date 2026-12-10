@@ -69,6 +69,39 @@ A network or cached catalog never accepts a local path.
 * `اقرأني.txt` at the root is never installed; «نزّل الملف فقط» shows it as the manual steps.
 * Nothing from the zip is ever executed.
 
+## Signature
+
+A `sha256` in the catalog only proves the zip is the one the catalog names; whoever can change the catalog (a
+compromised GitHub or site account) could name a malicious zip with a matching hash. So the app can require the
+catalog to be signed with the owner's Ed25519 key (RFC 8032, verified in pure Python: `arrabha_library/ed25519.py`).
+
+* **Format**: `<catalog URL>.sig` (e.g. `https://fastkiwi.app/data/arabic-games.json.sig`) is the ASCII base64 of the
+  64-byte Ed25519 signature over the **exact bytes** of the catalog file as served (no re-serialisation: sign the
+  file after its last edit, and publish both together). A trailing newline is fine. During a key rotation the file may
+  hold up to 4 lines, one signature per line; one valid line is enough. Fetched from the same allowed hosts, at most
+  1 KiB, 10 s timeout.
+* **Keys**: `python tools/catalog_key.py new` prints a private seed and its public key. The seed lives ONLY in the
+  GitHub secret `CATALOG_SIGNING_KEY` (the publishing workflow runs `python tools/catalog_key.py sign
+  arabic-games.json` with it in the env, which writes `arabic-games.json.sig`); never in a file, a commit or a chat.
+  The public key goes into `CATALOG_PUBKEYS` in `arrabha_library/catalog.py`. Check a published pair with
+  `python tools/catalog_key.py verify arabic-games.json <pubkey-b64> [arabic-games.json.sig]` (exit 0 / 1).
+* **Rotation**: `CATALOG_PUBKEYS` is a tuple; a signature by any key in it is accepted. Ship an app with
+  `(old, new)`, publish a `.sig` with both lines while old apps are still around, then sign with the new key only and
+  later drop the old key from the tuple. A key that is not valid base64 of 32 bytes verifies nothing (the app does
+  not fall back to "unsigned").
+* **Empty `CATALOG_PUBKEYS`** (the state until the owner makes a key): no signature is required or fetched; the
+  catalog is trusted on its host and TLS alone, as before.
+* **On failure** (no `.sig`, unreadable, wrong key, or the catalog bytes changed): handled exactly like a failed
+  download. Nothing from the new catalog is used or saved; the app shows the last good copy with «تعذّر التحقق من
+  توقيع الفهرس، فلم نعتمد أي شيء جديد منه. نعرض آخر نسخة محفوظة من الفهرس.», or, with no trusted copy, an empty
+  list and the same reason.
+* **Cache**: `catalog-cache.json` keeps the raw bytes (base64, `raw`) and the `.sig` text (`sig`) and is verified
+  again every time it is read (first paint and fallback), so an edited cache file is refused too. An older cache
+  (parsed `data` only) or one saved while no key was set is not trusted once a key is set.
+* **Local catalog files** (`ARRABHA_LIBRARY_CATALOG` = a path: tests, demos) are exempt, unless a sibling
+  `<file>.sig` exists: it is then verified the same way. Tests set the key with `mock.patch.object(catalog,
+  "CATALOG_PUBKEYS", (...))`; there is no environment override.
+
 ## Example
 
 ```json

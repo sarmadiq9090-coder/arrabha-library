@@ -28,6 +28,7 @@ class Catalog(LibCase):
         self.assertEqual(cat["games"], [])
         self.assertIn("أحدث", cat["error_ar"])
 
+    @mock.patch.object(catalog, "CATALOG_PUBKEYS", ())     # an unsigned network catalog: the no-key behaviour
     def test_network_then_cache(self):
         data = {"version": 1, "games": self.games[:0] + [dict(self.games[0], zip_url="https://github.com/o/r/releases/download/v1/a.zip")]}
         data["games"][0].pop("zip_local", None)
