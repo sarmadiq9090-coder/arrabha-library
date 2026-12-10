@@ -267,16 +267,14 @@ $("qclear").addEventListener("click", clearSearch);
 
 /* ---------------------------------------------------------------- the catalog while the app stays open (2026-12-10)
    A translation published while the library is open shows up without a restart: a quiet refresh every 30 minutes,
-   and on coming back to the window when the last one is 10+ minutes old. Never during a job, a dialog, a ticked
-   confirm box or while the user is inside a card (a re-render would lose what they were doing). */
+   and on coming back to the window when the last one is 10+ minutes old. Never during a job, a dialog or with a
+   ticked confirm box (a re-render would lose it); keyboard focus is put back by load(). */
 const AUTO_REFRESH_MS = 30 * 60 * 1000;
 const FOCUS_REFRESH_MS = 10 * 60 * 1000;
 let lastFresh = Date.now();
 function autoRefreshOk(minAge) {
   if (Date.now() - lastFresh < minAge || document.hidden || busyId !== null || $("dlg").open) return false;
-  if (document.querySelector('input[data-act="confirm"]:checked')) return false;
-  const a = document.activeElement;
-  return !(a && a.closest && a.closest(".card"));
+  return !document.querySelector('input[data-act="confirm"]:checked');   // load() puts focus back by card + action
 }
 async function autoRefresh(minAge) {
   if (!autoRefreshOk(minAge)) return;
