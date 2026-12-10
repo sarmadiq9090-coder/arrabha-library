@@ -99,18 +99,30 @@ function restoreFocus(k) {
 }
 
 let lastFocus = null;
+let dlgResolve = null;      // the promise of the dialog on screen: answered null when another dialog replaces it
 function dialog(title, body, buttons, opts = {}) {
   const d = $("dlg");
+  if (dlgResolve) { const r = dlgResolve; dlgResolve = null; r(null); }
   if (d.open) d.close();
-  lastFocus = focusKey(document.activeElement);
+  else lastFocus = focusKey(document.activeElement);
+  d.classList.remove("wide");
   $("dlg-title").textContent = title;
   const b = $("dlg-body"); b.replaceChildren(...[].concat(body));
   const a = $("dlg-actions"); a.replaceChildren();
   return new Promise((resolve) => {
+    let done = false;
+    const answer = (v) => { if (done) return; done = true; if (dlgResolve === answer) dlgResolve = null; resolve(v); };
+    dlgResolve = answer;
     for (const x of buttons) {
-      a.append(el("button", {type: "button", class: x.cls || "ghost", text: x.text, onclick: () => { d.close(); resolve(x.value); }}));
+      a.append(el("button", {type: "button", class: x.cls || "ghost", text: x.text, onclick: () => { answer(x.value); d.close(); }}));
     }
-    d.onclose = () => { resolve(null); b.replaceChildren(); a.replaceChildren(); restoreFocus(lastFocus); };
+    /* The "close" event is queued: when one dialog leads straight to the next (the guide, a confirm then a
+       result), the old dialog's event arrives while the new one is already open. It must not empty or answer
+       the new dialog (that left an open window with no text and no buttons, and the page frozen under it). */
+    d.onclose = () => {
+      if (d.open) return;
+      answer(null); b.replaceChildren(); a.replaceChildren(); d.classList.remove("wide"); restoreFocus(lastFocus);
+    };
     d.showModal();                 // modal: the rest of the page is inert while it is open
     b.scrollTop = 0; d.scrollTop = 0;
     const want = opts.focus === "primary" ? a.querySelector(".primary")
@@ -118,6 +130,7 @@ function dialog(title, body, buttons, opts = {}) {
     (want || a.querySelector("button"))?.focus();
   });
 }
+$("dlg-x").addEventListener("click", () => $("dlg").close());   // every window can be closed, always
 function confirmDanger(title, lines, yes) {
   return dialog(title, lines.map((t) => el("p", {text: t})),
     [{text: "إلغاء", value: false}, {text: yes, value: true, cls: "danger primary"}]);
@@ -291,19 +304,17 @@ async function settingsDialog() {
 }
 $("settings").addEventListener("click", settingsDialog);
 
+/* the first-run guide: ONE short window, closed by one press (its button, Esc or the ×); never shown again */
 const GUIDE = [
-  ["ما «مكتبة عرّبها»؟", "مكان واحد تجد فيه تعريبات ألعابك الجاهزة. نبحث في حاسوبك عن ألعابك ونعرض ما له تعريب منها أولاً."],
-  ["كيف أثبّت تعريباً؟", "اضغط «ثبّت التعريب» على بطاقة اللعبة. نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير، وتستطيع الإزالة أو التعطيل متى شئت."],
-  ["إن نبّهك برنامج الحماية", "قد يظن برنامج الحماية خطأً أن الملف فيروس. هذا طبيعي. لا تُطفئ الحماية؛ سنخبرك باسم الملف وكيف تسترجعه من «أمان Windows»."],
+  ["ابحث عن لعبتك", "ألعابك التي لها تعريب تظهر أولاً في «ألعابك المتوافقة»."],
+  ["اضغط «ثبّت التعريب»", "نحفظ نسخة من ملفات اللعبة الأصلية أولاً، وتزيل التعريب بضغطة متى شئت."],
+  ["أغلق Steam واللعبة قبل التثبيت", "إن نبّهك برنامج الحماية فلا تُطفئه؛ نخبرك كيف تسترجع الملف."],
 ];
 async function guide() {
-  for (let i = 0; i < GUIDE.length; i++) {
-    const last = i === GUIDE.length - 1;
-    const v = await dialog(GUIDE[i][0], [el("p", {text: GUIDE[i][1]}), el("p", {class: "small soft", text: (i + 1) + " من " + GUIDE.length})],
-      [{text: "تخطَّ", value: "skip"}, {text: last ? "ابدأ" : "التالي", value: "next", cls: "primary"}], {focus: "primary"});
-    if (v !== "next") break;
-  }
-  saveSetting({guide_done: true});
+  saveSetting({guide_done: true});           // saved first: the guide never comes back, even if the app is closed now
+  const ol = el("ol", {class: "guide"});
+  for (const [h, t] of GUIDE) ol.append(el("li", {}, el("strong", {text: h}), el("span", {class: "small soft", text: t})));
+  await dialog("أهلاً بك في مكتبة عرّبها", [ol], [{text: "فهمت، ابدأ", value: true, cls: "primary"}], {focus: "primary"});
 }
 
 function whatsNewDialog() {
@@ -350,8 +361,7 @@ function gallery(g) {
   const hint = g.toggle_hint ? el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")) : null;
   dialog("قبل التعريب وبعده: «" + g.name_ar + "»", [track, nav, hint].filter(Boolean),
     [{text: "إغلاق", value: true, cls: "primary"}]);
-  document.querySelector("#dlg").classList.add("wide");
-  $("dlg").addEventListener("close", () => $("dlg").classList.remove("wide"), {once: true});
+  $("dlg").classList.add("wide");
 }
 
 /* ---------------------------------------------------------------- request a translation */
@@ -387,56 +397,47 @@ const PILL = {
   other_mods: ["warn", "warn", "تعديلات أخرى في اللعبة"],
 };
 
+const COVERS = new Map();   // gid -> its loaded <img>, or "none" (the styled title block)
 function card(g, grid) {
   const st = g.status || {state: "no_game"};
   const [cls, ic, label] = st.state === "installed" && st.update_available ? ["warn", "down", "تحديث للتعريب متاح"] : (PILL[st.state] || PILL.no_game);
   const li = el("li", {class: "card", "data-id": g.id});
   const cover = el("div", {class: "cover"});
   const typeBlock = () => el("div", {class: "type", "aria-hidden": "true", text: g.name_ar});
-  if (g.has_cover) {
+  const cached = COVERS.get(g.id);
+  if (cached === "none" || !g.has_cover) cover.append(typeBlock());
+  else if (cached) {                            // the same <img>, moved: no new request on every refresh
+    if (!cached.complete) cover.classList.add("loading");
+    cover.append(cached);
+  } else {
     cover.classList.add("loading");
-    const img = el("img", {src: "/api/cover/" + encodeURIComponent(g.id) + "?t=" + encodeURIComponent(TOKEN), alt: g.name_ar, loading: "lazy",
+    const img = el("img", {src: "/api/cover/" + encodeURIComponent(g.id) + "?t=" + encodeURIComponent(TOKEN), alt: g.name_ar,
       decoding: "async", width: "460", height: "215"});
-    img.addEventListener("load", () => cover.classList.remove("loading"));
-    img.addEventListener("error", () => { cover.classList.remove("loading"); img.replaceWith(typeBlock()); });
+    COVERS.set(g.id, img);
+    img.addEventListener("load", () => img.closest(".cover")?.classList.remove("loading"));
+    img.addEventListener("error", () => {
+      COVERS.set(g.id, "none");
+      const c = img.closest(".cover");
+      if (c) { c.classList.remove("loading"); img.replaceWith(typeBlock()); }
+    });
     cover.append(img);
-  } else cover.append(typeBlock());
+  }
   cover.append(el("span", {class: "sticker " + cls}, icon(ic), el("span", {text: label})));
   li.append(cover);
 
+  /* under the picture: the name, one short line, and the buttons. Everything else is in «التفاصيل». */
   const body = el("div", {class: "body"});
   body.append(el("h3", {text: g.name_ar}), el("p", {class: "en ltr", lang: "en", text: g.name_en}));
   const facts = el("ul", {class: "facts"});
-  if (g.version) facts.append(el("li", {}, document.createTextNode("التعريب "), el("span", {dir: "ltr", text: g.version})));
+  if (g.scope) facts.append(el("li", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
   if (g.size) facts.append(el("li", {dir: "rtl", text: mb(g.size)}));
   if (typeof g.downloads === "number") facts.append(el("li", {text: "نُزّل " + g.downloads.toLocaleString("en") + " مرة"}));
-  if (st.state === "installed" && st.installed_version && st.update_available) facts.append(el("li", {text: "المثبّت: " + st.installed_version}));
-  body.append(facts);
-  const badges = el("div", {class: "badges"});
-  if (g.quality_ar) badges.append(el("span", {class: "badge", text: g.quality_ar}));
-  if (st.build_note_ar) badges.append(el("span", {class: "badge", text: st.build_note_ar}));
-  if (st.compat_ar) badges.append(el("span", {class: "badge compat-" + st.compat}, icon(st.compat === "ok" ? "ok" : "warn"), el("span", {text: st.compat_ar})));
-  if (badges.childNodes.length) body.append(badges);
-  if (g.note_ar) body.append(el("p", {class: "note", text: g.note_ar}));
-  const cr = [];                                    // each part isolated: dates and numbers never reorder
-  if (g.translator) cr.push(el("bdi", {text: "عرّبها: " + g.translator}));
-  if (g.date) cr.push(el("bdi", {dir: "ltr", text: g.date}));
-  if (typeof g.lines === "number") cr.push(el("span", {}, el("bdi", {dir: "ltr", text: g.lines.toLocaleString("en")}), document.createTextNode(" سطراً")));
-  if (typeof g.reviewed_pct === "number") cr.push(el("span", {}, document.createTextNode("رُوجع "), el("bdi", {dir: "ltr", text: Math.round(g.reviewed_pct) + "%"})));
-  if (g.scope) cr.push(el("span", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
-  if (cr.length) {
-    const p = el("p", {class: "credits small soft"});
-    cr.forEach((x, i) => { if (i) p.append(document.createTextNode(" · ")); p.append(x); });
-    body.append(p);
-  }
-  if ((g.shots || []).length) body.append(el("button", {type: "button", class: "linkish", "data-act": "gallery",
-    text: "صور قبل التعريب وبعده (" + g.shots.length + ")", onclick: () => gallery(g)}));
-  if (g.toggle_hint) body.append(el("p", {class: "hint"}, document.createTextNode("اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية")));
-  if ((g.known_issues_ar || []).length) {
-    const ul = el("ul");
-    for (const k of g.known_issues_ar) ul.append(el("li", {text: k}));
-    body.append(el("details", {class: "issues"}, el("summary", {text: "مشاكل معروفة (" + g.known_issues_ar.length + ")"}), ul));
-  }
+  if (st.state === "installed" && st.update_available) facts.append(el("li", {text: "نسخة جديدة: " + (g.version || "")}));
+  if (facts.childNodes.length) body.append(facts);
+  const cp = compatLine(g, st);
+  if (cp) body.append(cp);
+  if (g.install === "page") body.append(el("p", {class: "pagewhy small", text: "هذا التعريب يُثبَّت بطريقة خاصة (مثبّت أو إضافة داخل اللعبة)، "
+    + "والبرنامج لا يشغّل ملفات منزّلة أبداً حفاظاً على أمانك. لذلك نفتح لك صفحته في المتصفح وفيها الخطوات."}));
   if (st.message_ar) body.append(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) ? "warn" : "bad"), text: st.message_ar}));
   if (st.check_ar) body.append(el("p", {class: "result bad", text: st.check_ar}));
   const nt = NOTICE[g.id];
@@ -458,23 +459,13 @@ function card(g, grid) {
     confirmBox.checked = CONFIRMED.has(g.id);               // kept across re-renders
     const txt = st.state === "game_updated"
       ? "إن أعدت التثبيت على نسخة اللعبة الجديدة فقد لا يعمل التعريب كما جُرّب. أفهم ذلك."
-      : "نسخة اللعبة عندك (" + st.game_build + ") تختلف عن النسخة التي جُرّب عليها التعريب (" + st.catalog_build + "). أفهم ذلك وأريد " + (updDiffers ? "التحديث." : "التثبيت.");
+      : "لعبتك أحدث من النسخة التي جرّبنا عليها التعريب. غالباً يعمل، وتزيله بضغطة إن لم يعمل. أريد " + (updDiffers ? "التحديث." : "التثبيت.");
     body.append(el("div", {class: "confirm"}, confirmBox, el("label", {for: id, text: txt})));
-    if (st.state !== "game_updated") body.append(el("p", {class: "small soft", text: "معنى ذلك: تحدّثت اللعبة بعد أن جرّبنا التعريب عليها. غالباً يعمل كما هو، وإن لم يعمل تزيله بضغطة واحدة وتعود اللعبة كما كانت."}));
-  }
-  if (["ready", "build_differs"].includes(st.state) && g.removal) {
-    const restore = new Set((g.removal.restore || []).map((x) => x.toLowerCase()));
-    const ul = el("ul", {class: "files ltr", dir: "ltr"});
-    for (const f of g.removal.delete || []) ul.append(el("li", {text: f + "  (+)"}));
-    for (const f of g.removal.restore || []) ul.append(el("li", {text: f + "  (↻)"}));
-    const n = (g.removal.delete || []).length + restore.size;
-    if (n) body.append(el("details", {class: "issues"}, el("summary", {text: "الملفات التي ستُضاف أو تُستبدل (" + n + ")"}),
-      el("p", {class: "small soft", text: "(+) ملف جديد، (↻) ملف للعبة نحفظ أصله قبل استبداله."}), ul));
   }
   body.append(el("div", {class: "progress", "data-progress": g.id, hidden: true}));
   const dn = DONE[g.id];
-  if (dn) body.append(el("div", {class: "dlnote"}, el("p", {class: "small"}, document.createTextNode("حفظنا الملف في: "), el("bdi", {dir: "ltr", text: dn})),
-    el("button", {type: "button", class: "secondary", "data-act": "openfolder", text: "افتح المجلد", onclick: () => api("/api/open-download-folder", {id: g.id}).then(okOrToast)})));
+  if (dn) body.append(el("div", {class: "dlnote"}, el("p", {class: "small", text: "نزّلنا ملف التعريب."}),
+    el("button", {type: "button", class: "secondary", "data-act": "openfolder", text: "خطوات التثبيت اليدوي", onclick: () => manualInstall(g, {path: dn})})));
 
   const acts = actionsFor(g, st, () => CONFIRMED.has(g.id));
   const row = el("div", {class: "actions"});
@@ -493,6 +484,8 @@ function card(g, grid) {
   }
   acts.more = acts.more.filter((x) => !x.hidden);
   if (g.sha256 && g.install === "copy") acts.more.push({text: "المصدر والبصمة", act: "source", run: () => sourceInfo(g)});
+  row.append(el("button", {type: "button", class: "ghost", "data-act": "details", text: "التفاصيل",
+    "aria-label": "تفاصيل تعريب " + g.name_ar, onclick: () => detailsDialog(g, st)}));
   if (acts.more.length) row.append(moreMenu(g, acts.more));
   body.append(row);
   if (why) body.append(why);
@@ -501,14 +494,89 @@ function card(g, grid) {
   return li;
 }
 
+/* the version check, in one line on the card: matches / not tested on your version / unknown */
+function compatLine(g, st) {
+  if (["no_game", "page", "disabled", "playing_english"].includes(st.state) || g.install !== "copy") return null;
+  const tested = (g.tested_builds || []).length ? g.tested_builds.join("، ") : (g.build_id || "");
+  let kind, text;
+  if (st.compat === "ok") { kind = "ok"; text = "متوافق مع إصدار لعبتك"; }
+  else if (st.compat === "untested" || st.state === "build_differs") {
+    kind = "untested"; text = "لم يُختبر على إصدارك" + (tested ? " (اختُبر على " + tested + ")" : "");
+  } else if (st.compat === "unknown" || st.build_note_ar) { kind = "unknown"; text = "إصدار اللعبة غير معروف"; }
+  else return null;
+  return el("p", {class: "compat compat-" + kind}, icon(kind === "ok" ? "ok" : "warn"), el("span", {text}));
+}
+
+/* «الفحص قبل التثبيت»: what we checked, before the game folder is touched */
+async function precheckThenInstall(g, confirmed) {
+  for (;;) {
+    const r = await api("/api/precheck", {id: g.id});
+    if (!r.checks) { okOrToast(r); return; }
+    const ul = el("ul", {class: "checks"});
+    for (const c of r.checks) {
+      const k = c.ok === true ? "ok" : c.ok === false ? "bad" : "warn";
+      ul.append(el("li", {class: "chk-" + k}, icon(k), el("div", {}, el("span", {text: c.text_ar}),
+        c.fix_ar ? el("small", {class: "soft", text: c.fix_ar}) : null)));
+    }
+    const buttons = [{text: "إلغاء", value: null}, {text: "أعد الفحص", value: "again"}];
+    if (r.ready) buttons.push({text: "ابدأ التثبيت", value: "go", cls: "primary"});
+    const v = await dialog("فحص قبل تثبيت «" + g.name_ar + "»", [ul,
+      el("p", {class: "small soft", text: r.ready ? "كل شيء جاهز. نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير."
+        : "أصلح ما عليه علامة الخطأ ثم اضغط «أعد الفحص». لم نغيّر شيئاً في اللعبة."})], buttons, {focus: "primary"});
+    if (v === "again") continue;
+    if (v === "go") runJob("/api/install", g, {confirm_build: confirmed()});
+    return;
+  }
+}
+
+/* «التفاصيل»: what used to crowd the card */
+function detailsDialog(g, st) {
+  const out = [];
+  const facts = [];
+  if (g.version) facts.push(["نسخة التعريب", g.version, "ltr"]);
+  if (st.installed_version && st.installed_version !== g.version) facts.push(["المثبّت عندك", st.installed_version, "ltr"]);
+  if (g.size) facts.push(["الحجم", mb(g.size)]);
+  if (g.scope) facts.push(["النوع", g.scope === "full" ? "تعريب كامل" : "القوائم فقط"]);
+  if (g.quality_ar) facts.push(["الجودة", g.quality_ar]);
+  if (st.compat_ar) facts.push(["التوافق", st.compat_ar]);
+  if (st.build_note_ar) facts.push(["نسخة اللعبة", st.build_note_ar]);
+  if (g.translator) facts.push(["عرّبها", g.translator]);
+  if (g.date) facts.push(["التاريخ", g.date, "ltr"]);
+  if (typeof g.lines === "number") facts.push(["عدد الأسطر", g.lines.toLocaleString("en"), "ltr"]);
+  if (typeof g.reviewed_pct === "number") facts.push(["رُوجع", Math.round(g.reviewed_pct) + "%", "ltr"]);
+  if (facts.length) {
+    const dl = el("dl", {class: "kv"});
+    for (const [k, v, dir] of facts) dl.append(el("dt", {text: k}), el("dd", {}, el("bdi", {dir: dir || null, text: v})));
+    out.push(dl);
+  }
+  if (g.note_ar) out.push(el("p", {text: g.note_ar}));
+  if (g.toggle_hint) out.push(el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")));
+  if ((g.shots || []).length) out.push(el("button", {type: "button", class: "secondary", text: "صور قبل التعريب وبعده (" + g.shots.length + ")", onclick: () => gallery(g)}));
+  if ((g.known_issues_ar || []).length) {
+    const ul = el("ul");
+    for (const k of g.known_issues_ar) ul.append(el("li", {text: k}));
+    out.push(el("details", {class: "issues"}, el("summary", {text: "مشاكل معروفة (" + g.known_issues_ar.length + ")"}), ul));
+  }
+  if (g.removal && g.install === "copy") {
+    const ul = el("ul", {class: "files ltr", dir: "ltr"});
+    for (const f of g.removal.delete || []) ul.append(el("li", {text: f + "  (+)"}));
+    for (const f of g.removal.restore || []) ul.append(el("li", {text: f + "  (↻)"}));
+    const n = (g.removal.delete || []).length + (g.removal.restore || []).length;
+    if (n) out.push(el("details", {class: "issues"}, el("summary", {text: "الملفات التي ستُضاف أو تُستبدل (" + n + ")"}),
+      el("p", {class: "small soft", text: "(+) ملف جديد، (↻) ملف للعبة نحفظ أصله قبل استبداله."}), ul));
+  }
+  if (!out.length) out.push(el("p", {class: "soft", text: "لا تفاصيل إضافية لهذا التعريب."}));
+  dialog(g.name_ar, out, [{text: "إغلاق", value: true, cls: "primary"}]);
+}
+
 function actionsFor(g, st, confirmed) {
   const more = [];
-  const page = {text: "افتح الصفحة", run: () => api("/api/open-page", {id: g.id})};
+  const page = {text: g.install === "page" ? "افتح صفحة التعريب في المتصفح" : "افتح الصفحة", run: () => api("/api/open-page", {id: g.id})};
   const dl = {text: "نزّل الملف فقط", run: () => downloadOnly(g)};
   const dlTo = {text: "نزّل الملف إلى مجلد أختاره", run: () => downloadOnly(g, true)};
   if (g.install === "page") return {primary: page, more: []};
   if (g.offline) { dl.hidden = true; dlTo.hidden = true; }
-  const install = {text: "ثبّت التعريب", run: () => runJob("/api/install", g, {confirm_build: confirmed()})};
+  const install = {text: "ثبّت التعريب", run: () => precheckThenInstall(g, confirmed)};
   const remove = {text: "أزل التعريب", danger: true, run: () => removeOne(g)};
   const verify = {text: "افحص التعريب", run: () => verifyOne(g)};
   const report = {text: "أبلغ عن خطأ في الترجمة", run: () => reportOne(g, st)};
@@ -668,6 +736,9 @@ function progressView(j) {
     line.append(el("span", {text: STEP_AR[j.step] ? "جارٍ: " + STEP_AR[j.step] + "…" : "جارٍ العمل…"}));
   }
   if (j.note) box.append(el("p", {class: "pnote", text: j.note}));
+  else if (j.step === "download" && j.idle_s >= 8) {
+    box.append(el("p", {class: "pnote", text: "الاتصال بطيء أو متوقف: لم تصل بيانات منذ " + j.idle_s + " ثانية. ننتظر ونعيد المحاولة تلقائياً، ويمكنك الإلغاء."}));
+  }
   if (j.cancellable && j.step === "download") {
     line.append(el("button", {type: "button", class: "ghost", text: "ألغِ التنزيل", onclick: () => api("/api/cancel", {job: j.id})}));
   }
@@ -695,7 +766,9 @@ async function poll(id, g, again) {
       await load({quiet: true});
       const text = r.message_ar || (bad ? "لم تكتمل العملية." : "تمّ.");
       if (g && r.code === "antivirus") avNotice(g, text, again);
-      else toast(text, bad);
+      else if (again && ["steam_running", "game_running", "tasklist", "network"].includes(r.code)) {
+        toast(text, true, {text: "أعد المحاولة", run: again});     // close Steam / reconnect, then one press
+      } else toast(text, bad);
       return Object.assign({}, r, {_bad: bad});
     }
     await new Promise((res) => setTimeout(res, 300));
@@ -726,7 +799,13 @@ async function rollbackVersion(g, st) {
   const ok = await confirmDanger("الرجوع إلى نسخة التعريب " + st.previous_version, [
     "سنزيل نسخة التعريب الحالية (" + (st.installed_version || "") + ") ونثبّت النسخة السابقة المحفوظة على جهازك، دون تنزيل.",
     "إن فشل ذلك أرجعنا النسخة الحالية كما هي. أغلق اللعبة وSteam قبل المتابعة."], "ارجع للنسخة السابقة");
-  if (ok) runJob("/api/rollback-version", g);
+  if (!ok) return;
+  const r = await runJob("/api/rollback-version", g);
+  if (r && r.code === "build_differs") {          // the kept version was not tested on the game as it is now
+    const yes = await confirmDanger("النسخة السابقة لم تُختبر على إصدار لعبتك", [r.message_ar,
+      "غالباً تعمل، وإن لم تعمل ترجع للنسخة الحالية بتحديث التعريب."], "ارجع رغم ذلك");
+    if (yes) runJob("/api/rollback-version", g, {confirm_build: true});
+  }
 }
 
 async function adoptOne(g) {
@@ -798,13 +877,35 @@ async function verifyOne(g) {
 }
 
 async function downloadOnly(g, choose) {
+  if (choose) toast("فتحنا نافذة ويندوز لاختيار المجلد. إن لم ترها فهي خلف هذه النافذة.");
   const r = await runJob("/api/download", g, {choose: !!choose});
   if (!r || r._bad || !r.path) return;
   DONE[g.id] = r.path;
   render();
-  const body = [el("p", {text: "حفظنا الملف هنا:"}), el("pre", {class: "ltr", dir: "ltr", text: r.path})];
-  if (r.readme_ar) body.push(el("p", {text: "خطوات التثبيت اليدوي:"}), el("pre", {text: r.readme_ar}));
-  dialog("نُزّل ملف «" + g.name_ar + "»", body, [{text: "حسناً", value: true, cls: "primary"}]);
+  manualInstall(g, r);
+}
+
+/* the manual install, for anyone: four numbered steps, each with the button that does it */
+function manualInstall(g, r) {
+  const st = g.status || {};
+  const step = (n, title, ...kids) => el("li", {class: "mstep"}, el("span", {class: "mnum", "aria-hidden": "true", text: String(n)}),
+    el("div", {}, el("strong", {text: title}), ...kids));
+  const btn = (text, run) => el("button", {type: "button", class: "secondary", text, onclick: run});
+  const haveGame = !!st.source;
+  const ol = el("ol", {class: "msteps"},
+    step(1, "افتح مكان ملف التعريب",
+      el("p", {class: "small soft"}, document.createTextNode("حفظناه باسم "), el("bdi", {dir: "ltr", text: r.path.split(/[\\/]/).pop()}), document.createTextNode(".")),
+      btn("افتح مكان الملف", () => api("/api/open-download-folder", {id: g.id}).then(okOrToast))),
+    step(2, "افتح مجلد اللعبة",
+      haveGame ? btn("افتح مجلد اللعبة", () => api("/api/open-game-folder", {id: g.id}).then(okOrToast))
+        : el("p", {class: "small soft", text: "في Steam: اضغط بالزر الأيمن على اللعبة ← «إدارة» ← «تصفّح الملفات المحلية»."})),
+    step(3, "انسخ محتوى الملف إلى مجلد اللعبة",
+      el("p", {class: "small soft", text: "انقر نقرتين على ملف التعريب ليُفتح، ثم حدّد كل ما فيه (Ctrl+A) وانسخه (Ctrl+C)، والصقه في مجلد اللعبة (Ctrl+V). إن سألك ويندوز فاختر «استبدال الملفات في الوجهة»."})),
+    step(4, "شغّل اللعبة", el("p", {class: "small soft", text: "أغلق اللعبة وSteam قبل النسخ، ثم شغّلها كالمعتاد."})));
+  const body = [ol];
+  if (r.readme_ar) body.push(el("details", {class: "issues"}, el("summary", {text: "ملاحظات المعرّب"}), el("pre", {text: r.readme_ar})));
+  body.push(el("p", {class: "small soft", text: "الأسهل والأكثر أماناً: زر «ثبّت التعريب» يفعل هذا عنك ويحفظ ملفات اللعبة الأصلية لتزيل التعريب بضغطة. أما النسخ اليدوي فلإزالته استعمل في Steam «التحقق من سلامة ملفات اللعبة»."}));
+  dialog("ثبّت تعريب «" + g.name_ar + "» يدوياً", body, [{text: "تمّ", value: true, cls: "primary"}]);
 }
 
 async function chooseFolder(g) {

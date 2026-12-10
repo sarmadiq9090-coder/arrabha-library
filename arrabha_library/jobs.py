@@ -31,6 +31,20 @@ class Job:
         self.started = time.time()
         self.note = ""                    # e.g. «انقطع الاتصال، نعيد المحاولة…»
         self.samples: list[tuple[float, int]] = []
+        self.moved = time.monotonic()     # the last time a byte arrived (or a step began): «لا تصل بيانات…»
+        self.closers: list = []           # cancel hooks: shut a stalled connection so the cancel works at once
+
+    def request_cancel(self) -> None:
+        """«ألغِ التنزيل»: the flag, plus closing the open connection (a read blocked on a stalled connection would
+        otherwise only notice the flag after the network timeout)."""
+        if not self.cancellable:
+            return
+        self.cancel.set()
+        for c in list(self.closers):
+            try:
+                c()
+            except Exception:  # noqa: BLE001 - best effort
+                pass
 
     def speed(self) -> tuple[int, int | None]:
         """(bytes per second over the last ~5 s, seconds left or None)."""
@@ -44,7 +58,8 @@ class Job:
 
     def view(self) -> dict:
         bps, eta = self.speed() if self.step == "download" else (0, None)
-        return {"id": self.id, "kind": self.kind, "game": self.gid, "step": self.step, "got": self.got,
+        idle = int(time.monotonic() - self.moved) if self.state == "running" and self.step == "download" else 0
+        return {"idle_s": idle, "id": self.id, "kind": self.kind, "game": self.gid, "step": self.step, "got": self.got,
                 "total": self.total, "state": self.state, "result": self.result, "note": self.note,
                 "bps": bps, "eta_s": eta, "cancellable": self.cancellable and self.state == "running"}
 
@@ -57,6 +72,7 @@ def step(name: str) -> None:
     j = current()
     if j is not None:
         j.step = name
+        j.moved = time.monotonic()
         if name in ("backup", "install"):
             j.cancellable = False          # from here on the game folder is being changed: finish (or roll back)
 
@@ -67,10 +83,30 @@ def progress(got: int, total: int) -> None:
         now = time.monotonic()
         if got < j.got:
             j.samples = []
+        if got != j.got:
+            j.moved = now
         j.got, j.total = got, total
         j.samples = [x for x in j.samples if now - x[0] <= 5.0][-50:] + [(now, got)]
         if j.cancel.is_set() and j.cancellable:
             raise LibraryError(CANCELLED_AR, "cancelled")
+
+
+def cancelled() -> bool:
+    j = current()
+    return bool(j is not None and j.cancel.is_set() and j.cancellable)
+
+
+def on_cancel(fn) -> None:
+    """Run ``fn`` if the running job is cancelled (until :func:`off_cancel`)."""
+    j = current()
+    if j is not None:
+        j.closers.append(fn)
+
+
+def off_cancel(fn) -> None:
+    j = current()
+    if j is not None and fn in j.closers:
+        j.closers.remove(fn)
 
 
 def note(text: str) -> None:

@@ -244,3 +244,38 @@ input[type=radio],input[type=checkbox]{accent-color:var(--forest);width:1.15rem;
 input[type=radio]:not(:checked),input[type=checkbox]:not(:checked){appearance:none;border:2px solid var(--line);background:var(--card);border-radius:50%}
 input[type=checkbox]:not(:checked){border-radius:4px}
 #paste-path{font:inherit;width:100%;padding:var(--s2);border:2px solid var(--line);border-radius:var(--r-s);background:var(--paper);color:var(--ink);margin:var(--s1) 0}
+
+/* the × of every window: always a way out */
+.dlg{position:relative}
+.dlg-x{position:absolute;top:var(--s3);inset-inline-end:var(--s3)}
+.dlg h2{padding-inline-end:2.5rem}
+/* first-run guide */
+.dlg ol.guide{display:grid;gap:var(--s3)}
+.guide li{display:grid;gap:.1rem}
+/* the manual install: big numbered steps */
+.msteps{list-style:none;margin:0;padding:0;display:grid;gap:var(--s4)}
+.mstep{display:grid;grid-template-columns:2.2rem 1fr;gap:var(--s3);align-items:start}
+.mstep > div{display:grid;gap:var(--s1);justify-items:start}
+.mnum{display:grid;place-items:center;width:2.2rem;height:2.2rem;border-radius:50%;background:var(--forest);color:var(--on-forest);
+  font-weight:700;font-size:1.1rem}
+/* «التفاصيل» */
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s4);margin:0;font-size:var(--t-small)}
+.kv dt{color:var(--soft)}
+.kv dd{margin:0}
+.actions .ghost[data-act="details"]{margin-inline-start:auto}
+
+/* the version line on the card */
+.compat{display:flex;gap:var(--s1);align-items:center;margin:0;font-size:var(--t-small);font-weight:600}
+.compat .ic{width:1.1em;height:1.1em;flex:none}
+.compat-ok{color:var(--accent-text)}
+.compat-untested,.compat-unknown{color:var(--ink)}
+.compat-untested .ic,.compat-unknown .ic{color:#9a6b00}
+/* the check before install */
+.dlg ul.checks{list-style:none;padding:0;display:grid;gap:var(--s3)}
+.checks li{display:grid;grid-template-columns:1.5rem 1fr;gap:var(--s2);align-items:start}
+.checks li > div{display:grid;gap:.1rem}
+.checks .ic{width:1.4rem;height:1.4rem}
+.chk-ok .ic{color:var(--accent-text)}
+.chk-warn .ic{color:#9a6b00}
+.chk-bad .ic{color:#b3261e}
+.pagewhy{margin:0;color:var(--soft)}

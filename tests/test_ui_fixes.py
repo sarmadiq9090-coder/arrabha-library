@@ -1,0 +1,160 @@
+"""Fixes for what users saw: covers of newer Steam apps (hashed header path), the Downloads folder when it is not
+%USERPROFILE%\\Downloads, the catalog refresh no longer freezing other requests, «الفحص قبل التثبيت», and a cancel
+that works while the connection is stalled."""
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from unittest import mock
+
+from fixtures import APPID, LibCase
+from test_batch2 import JPEG, FakeResp
+
+from arrabha_library import common, covers, installer, jobs, net, server
+from arrabha_library.common import LibraryError
+
+HASHED = f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{APPID}/abc123/header.jpg?t=1"
+
+
+class SteamStoreCover(LibCase):
+    def test_hashed_header_from_the_store(self):
+        seen = []
+
+        def answer(url, *a, **k):
+            seen.append(url)
+            if url.startswith("https://store.steampowered.com/"):
+                body = json.dumps({APPID: {"success": True, "data": {"header_image": HASHED}}}).encode()
+                return FakeResp(body, ctype="application/json")
+            if url == HASHED:
+                return FakeResp(JPEG, ctype="image/jpeg")
+            raise LibraryError("x", "http", "404")
+        with mock.patch.object(net, "_open", side_effect=answer):
+            self.assertEqual(covers.get(self.game(), now=1000), (JPEG, "image/jpeg"))
+        self.assertEqual(seen[-1], HASHED)
+        self.assertTrue(seen[-2].startswith(f"https://store.steampowered.com/api/appdetails?appids={APPID}"))
+
+    def test_store_image_on_another_host_refused(self):
+        body = json.dumps({APPID: {"success": True, "data": {"header_image": "https://evil.example/h.jpg"}}}).encode()
+
+        def answer(url, *a, **k):
+            if url.startswith("https://store.steampowered.com/"):
+                return FakeResp(body, ctype="application/json")
+            raise LibraryError("x", "http", "404")
+        with mock.patch.object(net, "_open", side_effect=answer) as op:
+            self.assertIsNone(covers.get(self.game(), now=1000))
+        self.assertNotIn("https://evil.example/h.jpg", [c[0][0] for c in op.call_args_list])
+
+    def test_old_miss_is_retried(self):
+        (self.home / "covers").mkdir(parents=True)
+        (self.home / "covers" / "fake-game.json").write_text(json.dumps({"t": 1000, "ctype": None}), encoding="utf-8")
+        with mock.patch.object(net, "_open", return_value=FakeResp(JPEG, ctype="image/jpeg")) as op:
+            self.assertEqual(covers.get(self.game(), now=1001)[0], JPEG)
+        self.assertEqual(op.call_count, 1)
+
+
+class DownloadsFolder(LibCase):
+    def test_missing_downloads_is_created(self):
+        user = Path(os.environ["USERPROFILE"])
+        self.assertFalse((user / "Downloads").exists())
+        self.assertEqual(common.downloads_dir(), user / "Downloads")
+        self.assertTrue((user / "Downloads").is_dir())
+
+    def test_download_only_goes_there(self):
+        with mock.patch.object(server.settings, "load", return_value={"download_dir": ""}):
+            server.STATE.cat = None
+            r = server.api_post("/api/download", {"id": "fake-game"})
+            for _ in range(200):
+                j = jobs.JOBS[r["job"]["id"]]
+                if j.state != "running":
+                    break
+                time.sleep(0.02)
+        self.assertEqual(j.state, "done", j.result)
+        self.assertEqual(Path(j.result["path"]).parent, Path(os.environ["USERPROFILE"]) / "Downloads")
+
+
+class CatalogLock(LibCase):
+    def test_slow_refresh_does_not_block_readers(self):
+        st = server.State()
+        st.cat = {"games": [], "stale": True}
+        started, release = threading.Event(), threading.Event()
+
+        def slow_load():
+            started.set()
+            release.wait(5)
+            return {"games": [{"id": "x"}]}
+        with mock.patch.object(server.catalog, "load", side_effect=slow_load):
+            t = threading.Thread(target=st.catalog, kwargs={"refresh": True})
+            t.start()
+            self.assertTrue(started.wait(5))
+            t0 = time.monotonic()
+            self.assertEqual(st.catalog(), {"games": [], "stale": True})     # the first paint, at once
+            self.assertLess(time.monotonic() - t0, 1.0)
+            release.set()
+            t.join(5)
+        self.assertEqual(st.catalog()["games"], [{"id": "x"}])
+
+
+class Precheck(LibCase):
+    def test_all_ready(self):
+        r = server.precheck(self.game())
+        self.assertTrue(r["ready"], r)
+        self.assertEqual([c["key"] for c in r["checks"]], ["game", "build", "running", "space", "mods"])
+
+    def test_steam_running_blocks_with_the_next_step(self):
+        self.tasks = '"steam.exe","9","Console","1","1 K"\n'
+        r = server.precheck(self.game())
+        self.assertFalse(r["ready"])
+        c = next(c for c in r["checks"] if c["key"] == "running")
+        self.assertFalse(c["ok"])
+        self.assertIn("أعد الفحص", c["fix_ar"])
+
+    def test_version_differs_is_a_warning(self):
+        self.set_build(APPID, "FakeGame", "200")
+        r = server.precheck(self.game())
+        self.assertTrue(r["ready"])
+        self.assertIsNone(next(c for c in r["checks"] if c["key"] == "build")["ok"])
+
+    def test_no_space(self):
+        with mock.patch.object(installer, "_space", return_value=1 << 20):
+            r = server.precheck(self.game())
+        self.assertFalse(r["ready"])
+        self.assertFalse(next(c for c in r["checks"] if c["key"] == "space")["ok"])
+
+
+class StalledCancel(LibCase):
+    def test_cancel_shuts_a_stalled_read(self):
+        """A read blocked on a dead connection: «ألغِ التنزيل» returns at once, as a cancel (no retries)."""
+        unblock = threading.Event()
+
+        class Stalled:
+            headers = {"Content-Length": "1000"}
+            status = 200
+
+            def read(self, n):
+                unblock.wait(10)
+                raise OSError("connection shut")
+
+            def geturl(self):
+                return "https://github.com/o/r/releases/download/v1/a.zip"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        dest = self.root / "a.zip"
+        with mock.patch.object(net, "_open", return_value=Stalled()), \
+                mock.patch.object(net, "_shut", side_effect=lambda r: unblock.set()):
+            job = jobs.start("download", "fake-game", lambda: net.fetch_file(
+                "https://github.com/o/r/releases/download/v1/a.zip", dest, 2000, "0" * 64))
+            time.sleep(0.2)
+            self.assertEqual(job.state, "running")
+            t0 = time.monotonic()
+            job.request_cancel()
+            for _ in range(200):
+                if job.state != "running":
+                    break
+                time.sleep(0.02)
+        self.assertLess(time.monotonic() - t0, 3)
+        self.assertEqual(job.result["code"], "cancelled", job.result)

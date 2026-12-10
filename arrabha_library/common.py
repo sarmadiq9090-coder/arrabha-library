@@ -37,6 +37,47 @@ def home() -> Path:
     return p
 
 
+def _known_downloads() -> Path | None:
+    """Windows' own Downloads folder (FOLDERID_Downloads): right even when the user moved it (OneDrive, D:\)."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD), ("d4", ctypes.c_ubyte * 8)]
+        fid = GUID(0x374DE290, 0x123F, 0x4565, (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B))
+        out = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(fid), 0, None, ctypes.byref(out)) != 0:
+            return None
+        try:
+            return Path(out.value) if out.value else None
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(out)
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def downloads_dir() -> Path:
+    """Where «نزّل الملف فقط» and the diagnostics file go by default: the real Downloads folder, created when it
+    is missing; the Desktop or the home folder as a last resort. Never a folder that does not exist."""
+    user = Path(os.environ.get("USERPROFILE") or Path.home())
+    for p in (_known_downloads(), user / "Downloads"):
+        if p is None:
+            continue
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+            if p.is_dir():
+                return p
+        except OSError:
+            continue
+    for p in (user / "Desktop", user):
+        if p.is_dir():
+            return p
+    return home()
+
+
 def path_form(rel) -> str:
     """'' when ``rel`` is a plain relative path Windows opens exactly as written; else the English reason."""
     r = str(rel).replace("\\", "/")

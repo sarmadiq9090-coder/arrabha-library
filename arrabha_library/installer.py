@@ -464,7 +464,8 @@ def status(game: dict) -> dict:
                 out.update(state="reverted", message_ar=REVERTED_AR)
             elif v and not v["ok"]:
                 out.update(check_ar=v["message_ar"])
-        if j.get("version") != game.get("version"):
+        republished = bool(j.get("zip_sha256") and game.get("sha256") and j["zip_sha256"] != game["sha256"])
+        if j.get("version") != game.get("version") or republished:
             out["update_available"] = True
             if loc and build_match(game, loc) is False:
                 out.update(update_build_differs=True, game_build=loc["buildid"],
@@ -800,9 +801,68 @@ def _remove(gid: str) -> dict:
         return res
 
 
+RECOVER_WAIT_AR = ("انقطعت عملية سابقة للعبة «{name}» ولم نُكملها الآن لأن {why}. أغلق اللعبة وSteam ثم أغلق البرنامج "
+                   "وافتحه من جديد لنكملها؛ أبقينا السجلّ والنسخ الاحتياطية كما هي.")
+RECOVER_WHY_AR = {"steam_running": "برنامج Steam يعمل الآن", "game_running": "اللعبة تعمل الآن",
+                  "tasklist": "تعذّر التحقق من أن اللعبة مغلقة"}
+NO_FOLDER_AR = "لم نجد مجلد اللعبة (هل القرص مفصول؟)، فأبقينا السجلّ لنكمل حين يعود."
+UPDATE_MARK = "pending.json"           # in update-snap/<id>/: written before an update removes the old version
+
+
+def _recovery_blocked(gid: str, j: dict, check_steam: bool) -> dict | None:
+    """None when the game (and Steam, when asked) is closed; else the result that skips this recovery for now."""
+    try:
+        steam.refuse_if_running(Path(j["game_dir"]), check_steam)
+        return None
+    except LibraryError as e:
+        log.warning("recovery of %s postponed: %s", gid, e)
+        name = j.get("name_ar") or _files([gid])
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "code": e.code,
+                "message_ar": RECOVER_WAIT_AR.format(name=name, why=RECOVER_WHY_AR.get(e.code, e.ar))}
+
+
+def _recover_update(gid: str, snap: Path, good: dict, bad: list[str]) -> dict | None:
+    """An update cut off after it began removing the old version: if the new version never got installed, the
+    previous one is put back from the snapshot. None when there is nothing to report."""
+    j = good.get(gid)
+    if j is not None or f"{gid}.json" in bad:
+        if j is not None and j["state"] in ("installed", "disabled", "playing_english"):
+            shutil.rmtree(snap, ignore_errors=True)      # the new version got in (or the user's choice since stands)
+        return None                                      # an unfinished / corrupt journal goes first: next start
+    try:
+        old = json.loads((snap / "journal.json").read_text(encoding="utf-8"))["journal"]
+        if not (_valid_journal(old) and old.get("id") == gid):
+            raise ValueError("bad snapshot journal")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log.error("update snapshot of %s unreadable, dropped: %s", gid, e)
+        shutil.rmtree(snap, ignore_errors=True)
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
+                "انقطع تحديث التعريب وتعذّر إرجاع النسخة السابقة؛ اللعبة على أصلها، ويمكنك تثبيت التعريب من جديد."}
+    if not Path(old["game_dir"]).is_dir():
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "message_ar": NO_FOLDER_AR}
+    blocked = _recovery_blocked(gid, old, _check_steam(old))
+    if blocked:
+        return blocked
+    try:
+        _reapply(snap)
+    except Exception as e:  # noqa: BLE001 - never stops the start; the game goes back to its original
+        log.error("update of %s cut off; could not put the previous translation back: %s", gid, e)
+        j2 = load_journal(gid)
+        if j2 is None or rollback(j2)["ok"]:
+            shutil.rmtree(snap, ignore_errors=True)
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
+                "انقطع تحديث التعريب وتعذّر إرجاع النسخة السابقة؛ اللعبة على أصلها، ويمكنك تثبيت التعريب من جديد."}
+    shutil.rmtree(snap, ignore_errors=True)
+    log.warning("update of %s was cut off: previous version %s put back", gid, old.get("version"))
+    return {"id": gid, "ok": True, "failed": [], "kept": [], "message_ar":
+            "انقطع تحديث التعريب، فأرجعنا النسخة السابقة كما كانت."}
+
+
 def recover_all() -> list[dict]:
-    """At startup: an install cut off half-way is rolled back; a removal cut off half-way is finished. Corrupt
-    journals are left in place (they block writes until acknowledged)."""
+    """At startup: an install cut off half-way is rolled back; a removal cut off half-way is finished; an update cut
+    off between removing the old version and installing the new one puts the old one back. Nothing is written while
+    the game (or Steam, as for an install) runs: that journal waits for the next start. Corrupt journals are left in
+    place (they block writes until acknowledged)."""
     out = []
     with LOCK:
         good, _bad = scan_journals()
@@ -820,8 +880,12 @@ def recover_all() -> list[dict]:
                 continue
             if not Path(j["game_dir"]).is_dir():                  # drive unplugged / game moved: keep the journal
                 log.warning("unfinished %s of %s: game folder not found, kept for later", j["state"], gid)
-                out.append({"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
-                            "لم نجد مجلد اللعبة (هل القرص مفصول؟)، فأبقينا السجلّ لنكمل حين يعود."})
+                out.append({"id": gid, "ok": False, "failed": [], "kept": [], "message_ar": NO_FOLDER_AR})
+                continue
+            # disable / enable may run with Steam open (play in English); an install / removal may not
+            blocked = _recovery_blocked(gid, j, j["state"] not in ("disabling", "enabling") and _check_steam(j))
+            if blocked:
+                out.append(blocked)
                 continue
             if j["state"] in ("disabling", "enabling"):           # finish what was started: each step repeats safely
                 try:
@@ -835,6 +899,14 @@ def recover_all() -> list[dict]:
             res["id"] = gid
             log.warning("recovered unfinished %s of %s: %s", j["state"], gid, res)
             out.append(res)
+        snaps = home() / "update-snap"
+        if snaps.is_dir():
+            good, bad = scan_journals()                          # after the rollbacks above
+            for snap in sorted(snaps.iterdir()):
+                if (snap / UPDATE_MARK).is_file():
+                    res = _recover_update(snap.name, snap, good, bad)
+                    if res is not None:
+                        out.append(res)
         shutil.rmtree(home() / "staging", ignore_errors=True)
     return out
 
@@ -1079,6 +1151,9 @@ def _update(game: dict, confirm_build: bool) -> dict:
     new = dict(game, zip_local=str(zpath))
     snap = _dir("update-snap") / gid
     _snapshot(j, snap)
+    # durable marker before the removal: a crash from here on puts the old version back at the next start
+    write_json(snap / UPDATE_MARK, {"id": gid, "from": old_version, "to": game.get("version", "")})
+    keep_snap = False
     try:
         r = _remove(gid)
         if not r["ok"]:
@@ -1088,6 +1163,7 @@ def _update(game: dict, confirm_build: bool) -> dict:
         except Exception as e:
             ar = e.ar if isinstance(e, LibraryError) else "تعذّر تثبيت النسخة الجديدة."
             if journal_path(gid).exists():          # the failed install could not undo itself: never touch its backups
+                keep_snap = True                    # recover_all rolls it back, then puts the old version back
                 raise LibraryError(f"فشل التحديث: {ar} أغلق البرنامج وافتحه من جديد ليُكمل إرجاع اللعبة.",
                                    getattr(e, "code", "update_failed"), str(e)) from e
             try:
@@ -1100,7 +1176,8 @@ def _update(game: dict, confirm_build: bool) -> dict:
         _prune_versions(gid, {old_version, game.get("version", "")})
         return res
     finally:
-        shutil.rmtree(snap, ignore_errors=True)
+        if not keep_snap:
+            shutil.rmtree(snap, ignore_errors=True)
         if downloaded:
             zpath.unlink(missing_ok=True)
 
@@ -1137,9 +1214,10 @@ def _prune_versions(gid: str, keep: set[str]) -> None:
             p.unlink(missing_ok=True)
 
 
-def rollback_version(game: dict) -> dict:
+def rollback_version(game: dict, confirm_build: bool = False) -> dict:
     """«ارجع للنسخة السابقة»: the update path in reverse, offline, from the kept and re-verified zip; on failure the
-    current version is put back."""
+    current version is put back. The kept version's own tested builds are checked against the game's build: a known
+    mismatch needs ``confirm_build``."""
     with LOCK:
         j = _need_state(load_journal(game["id"]))
         prev = previous_version(game["id"], j.get("version", ""))
@@ -1148,9 +1226,16 @@ def rollback_version(game: dict) -> dict:
         meta = prev["meta"]
         if sha256_file(prev["path"]) != meta.get("sha256"):
             raise LibraryError("النسخة السابقة المحفوظة تالفة، فلم نغيّر شيئاً.", "sha256")
+        loc = locate(game)
+        kept = {"tested_builds": meta.get("tested_builds"), "build_id": meta.get("build_id")}   # never the catalog's
+        if build_match(kept, loc) is False and not confirm_build:
+            raise LibraryError("نسخة اللعبة عندك تختلف عن النسخة التي جُرّبت عليها نسخة التعريب السابقة ({v}). "
+                               "إن أردت المتابعة فأكّد ذلك أولاً. لم نغيّر شيئاً.".format(v=_files([prev["version"]])),
+                               "build_differs",
+                               f"game {loc['buildid']} kept {meta.get('tested_builds') or meta.get('build_id')}")
         old = dict(game, **{k: v for k, v in meta.items() if v is not None},
                    zip_local=str(prev["path"]), zip_url=prev["path"].name)
-        res = _update(old, True)                 # the user asks for exactly this version: no build question
+        res = _update(old, True)                 # the build question was answered above
         res["message_ar"] = f"رجعنا إلى نسخة التعريب {prev['version']}. " + res.get("message_ar", "")
         return res
 
@@ -1344,7 +1429,20 @@ def play_english(game: dict, launch) -> dict:
         j = load_journal(game["id"])
         j["state"] = "playing_english"
         _save(j)
-    launch(game["appid"])
+    try:
+        launch(game["appid"])
+    except Exception as e:  # noqa: BLE001 - no steam:// handler, a blocked URI ...: never leave it disabled
+        log.warning("play in English: launch of %s failed: %s", game["id"], e)
+        back = "تعذّر إعادة تفعيل التعريب الآن؛ اضغط «فعّل» أو أعد فتح البرنامج ليُعاد تلقائياً."
+        with LOCK:
+            j = load_journal(game["id"])
+            try:
+                if j is None or j["state"] != "playing_english" or _reenable(j)["ok"]:
+                    back = "أعدنا تفعيل التعريب كما كان."
+            except (OSError, LibraryError) as e2:  # the journal stays: enable / recover_all finishes it
+                log.warning("play in English: re-enable of %s failed: %s", game["id"], e2)
+        raise LibraryError(f"تعذّر تشغيل اللعبة من Steam. {back}", "launch_failed",
+                           f"{type(e).__name__}: {e}") from e
     return {"ok": True, "message_ar": "شغّلنا اللعبة بالإنجليزية. سنعيد تفعيل التعريب تلقائياً بعد أن تغلقها."}
 
 

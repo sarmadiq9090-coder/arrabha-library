@@ -47,7 +47,10 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 
 Exact host names, https only, port 443, no `user@`: `github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`, `fastkiwi.app`. Every redirect hop is checked again.
-`shared.akamai.steamstatic.com` and `cdn.akamai.steamstatic.com` are used only for card images (GET, image/* only, ≤ 1 MB).
+Steam's image hosts (`shared.` / `cdn.` × `akamai` / `fastly` / `cloudflare` `.steamstatic.com`) are used only for card
+images (GET, image/* only, ≤ 1 MB). Newer Steam apps keep their header under a hashed folder, so when the plain
+`header.jpg` paths fail the app reads `header_image` from `https://store.steampowered.com/api/appdetails?appids=<appid>&filters=basic`
+(JSON only, the image URL must be on a Steam image host).
 `api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
 is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
 

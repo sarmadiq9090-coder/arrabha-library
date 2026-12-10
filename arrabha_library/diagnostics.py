@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 from . import VERSION
-from .common import home
+from .common import downloads_dir, home
 
 LOG_LINES = 200
 _PENDING: dict[str, str] = {}               # token -> the exact previewed text
@@ -117,13 +117,12 @@ def preview(names: dict | None = None) -> dict:
 
 def save(token: str, folder: Path | None = None) -> dict:
     """Write exactly the previewed text into a zip in Downloads."""
-    from .installer import default_downloads
     with _LOCK:
         text = _PENDING.pop(str(token), None)
     if text is None:
         from .common import LibraryError
         raise LibraryError("انتهت صلاحية المعاينة. اضغط «أنشئ ملف تشخيص» مرة أخرى.", "expired")
-    dest = Path(folder) if folder else default_downloads()
+    dest = Path(folder) if folder else downloads_dir()
     dest.mkdir(parents=True, exist_ok=True)
     target = dest / f"arrabha-library-diagnostics-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     tmp = target.with_name(target.name + ".part")
