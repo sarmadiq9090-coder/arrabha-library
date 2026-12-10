@@ -82,6 +82,8 @@ class State:
                 self.status.clear()
             threading.Thread(target=self._counts, args=(list(cat["games"]),), daemon=True).start()
             if WARM_RATINGS:
+                if not self.ratings:
+                    self.ratings = ratings.cached()      # the disk copy now (no network), so the first paint has stars
                 threading.Thread(target=self._ratings, daemon=True).start()
             if WARM_COVERS:
                 threading.Thread(target=covers.warm, args=(list(cat["games"]),), daemon=True).start()
@@ -95,9 +97,7 @@ class State:
                     self.counts[g["id"]] = n
 
     def _ratings(self):
-        if not self.ratings:
-            self.ratings = ratings.cached()          # the last good copy first, then the network (at most hourly)
-        self.ratings = ratings.load()
+        self.ratings = ratings.load()               # the network at most hourly; the last good copy when offline
 
     def games(self) -> list[dict]:
         """The catalog's games, plus installed translations the catalog does not list (offline, or removed from

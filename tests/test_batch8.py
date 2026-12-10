@@ -41,6 +41,7 @@ class GamePassFolderRefused(LibCase):
 
     def test_dotted_and_relative_forms(self):
         d = self.fake_game_in(self.root / "e" / "XboxGames" / "Fake Game")
+        (self.root / "e" / "x").mkdir()                     # so the .. form is a real folder on Linux too
         self.assert_refused(Path(str(self.root / "e" / "x" / ".." / "XboxGames" / "Fake Game")))
         self.assert_refused(d)
 
@@ -59,12 +60,16 @@ class GamePassFolderRefused(LibCase):
         target = self.fake_game_in(self.root / "f" / "XboxGames" / "Fake Game")
         link_parent = self.root / "Innocent"
         _winapi.CreateJunction(str(self.root / "f" / "XboxGames"), str(link_parent))
+        leaf = self.root / "LeafLink"
+        _winapi.CreateJunction(str(target), str(leaf))
         try:
             via = link_parent / "Fake Game"                 # the leaf is a plain folder; its parent is a junction
             self.assertTrue(via.is_dir() and target.is_dir())
             self.assert_refused(via)
+            self.assert_refused(leaf)                       # the chosen folder itself is a junction into XboxGames
         finally:
             os.rmdir(link_parent)
+            os.rmdir(leaf)
 
     def test_saved_folder_from_120_is_ignored(self):
         d = self.fake_game_in(self.root / "g" / "XboxGames" / "Fake Game")

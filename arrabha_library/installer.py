@@ -285,10 +285,10 @@ def set_folder(game: dict, folder: str) -> dict:
     if game.get("install") != "copy":
         raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
     p = Path(str(folder or ""))
+    if p.is_absolute() and stores.in_protected_store(p):   # Game Pass / Microsoft Store: the automatic detection's words
+        raise LibraryError(stores.GAMEPASS_AR, "gamepass", str(p))
     if not p.is_absolute() or not p.is_dir() or is_reparse(p) or p.parent == p:
         raise LibraryError("هذا ليس مجلداً صالحاً للعبة.", "bad_folder", str(folder))
-    if stores.in_protected_store(p):       # Game Pass / Microsoft Store: the same answer as the automatic detection
-        raise LibraryError(stores.GAMEPASS_AR, "gamepass", str(p))
     if not detect_ok(game, p):
         raise LibraryError("هذا المجلد لا يبدو مجلد هذه اللعبة (لم نجد ملفاتها المعروفة). اختر المجلد الذي فيه "
                            "ملف تشغيل اللعبة.", "detect_failed", str(p))
