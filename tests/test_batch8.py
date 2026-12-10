@@ -72,3 +72,41 @@ class GamePassFolderRefused(LibCase):
         installer.paths_file().write_text(json.dumps({"fake-game": str(d)}), encoding="utf-8")
         self.assertIsNone(installer.locate(self.gog_game()))
         self.assertEqual(installer.status(self.gog_game())["state"], "no_game")
+
+
+class ReleaseWorkflowPins(unittest.TestCase):
+    """The release workflow can only really be tried on GitHub (the PR run builds and tries the installer); these
+    are the text-level guarantees."""
+    def setUp(self):
+        self.text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+    def test_every_action_pinned_by_full_sha_with_tag_comment(self):
+        uses = re.findall(r"^\s*-?\s*uses:\s*(\S+)(.*)$", self.text, re.M)
+        self.assertTrue(uses)
+        for ref, rest in uses:
+            self.assertRegex(ref, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$", ref)
+            self.assertRegex(rest, r"#\s*v\d+\.\d+\.\d+", ref)
+
+    def test_write_token_only_in_publish_and_never_on_pull_request(self):
+        top = self.text.split("\njobs:", 1)[0]
+        self.assertRegex(top, r"\npermissions:\n\s+contents: read")
+        jobs = re.split(r"\n  (?=[a-z]+:\n)", self.text.split("\njobs:", 1)[1])
+        writes = [j for j in jobs if "contents: write" in j]
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0].startswith("publish:"))
+        self.assertIn("github.event_name == 'workflow_dispatch'", writes[0])
+        self.assertIn("needs: build", writes[0])
+        self.assertNotIn("GH_TOKEN", jobs[1] if jobs[1].startswith("build:") else "")
+
+    def test_inno_setup_pinned_by_version_and_sha256(self):
+        self.assertNotIn("choco", self.text)
+        self.assertIn("releases/download/is-6_7_4/innosetup-6.7.4.exe", self.text)
+        self.assertRegex(self.text, r'\$want = "[0-9A-F]{64}"')
+        self.assertIn("Get-FileHash $exe -Algorithm SHA256", self.text)
+
+    def test_python_pin(self):
+        src = (ROOT / "tools" / "build_installer.py").read_text(encoding="utf-8")
+        m = re.search(r'python-(3\.12\.\d+)-embed-amd64\.zip",\s+"sha256": "([0-9a-f]{64})",\s+"url": "https://www\.python\.org/'
+                      r'ftp/python/\1/python-\1-embed-amd64\.zip"', src)
+        self.assertTrue(m, "embeddable Python pinned by version, sha256 and python.org URL")
+        self.assertEqual(m.group(1), "3.12.10")
