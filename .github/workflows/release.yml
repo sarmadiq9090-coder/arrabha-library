@@ -25,11 +25,11 @@ jobs:
     env:
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: "1"
-      ARRABHA_TOOLS_EXTRA: ${{ runner.temp }}\arrabha-tools
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0              # build_installer.py uses git archive of HEAD
+          persist-credentials: false  # the tests never see a write token
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -44,8 +44,19 @@ jobs:
       - name: Inno Setup
         shell: pwsh
         run: |
-          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" | Select-Object -First 1 }
+          function Find-Iscc {
+            @(Get-Command iscc.exe -ErrorAction SilentlyContinue | ForEach-Object { Get-Item $_.Source }) +
+            @(Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue) |
+              Select-Object -First 1
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup --version 6.7.1 -y --no-progress
+            if ($LASTEXITCODE -notin 0, 3010) { throw "choco failed: $LASTEXITCODE" }
+            $global:LASTEXITCODE = 0
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
           $ar = Join-Path $iscc.DirectoryName "Languages\Arabic.isl"
           if (-not (Test-Path $ar)) { throw "Inno Setup has no Languages\Arabic.isl" }
           "ARRABHA_ISCC=$($iscc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -53,6 +64,8 @@ jobs:
 
       - name: Build the installer
         shell: pwsh
+        env:
+          ARRABHA_TOOLS_EXTRA: ${{ runner.temp }}\arrabha-tools
         run: |
           python tools/build_installer.py --fetch-python --out dist
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
@@ -89,7 +102,7 @@ jobs:
             dist/SHA256SUMS.txt
 
       - name: Publish the release
-        if: ${{ inputs.publish }}
+        if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
