@@ -31,6 +31,7 @@ python -m arrabha_library --restore-all [result.json]    # remove every installe
 python -m pytest -q tests                 # or: python -m unittest discover -s tests
 python tools/demo_server.py <new-folder> [--slow]        # the UI on fake data only
 python tools/build_installer.py [--iss-only]             # Inno Setup per-user installer (needs ISCC.exe)
+python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]   # fail on any entry the app would skip, a bad zip, sha256/size or removal list
 ```
 
 Env (tests / demos): `ARRABHA_LIBRARY_CATALOG` (URL or file), `ARRABHA_STEAM_LIBS` (os.pathsep-separated library

@@ -1,0 +1,259 @@
+r"""Check a catalog (``arabic-games.json``) before it reaches users: every entry must pass the app's own validation,
+and with ``--download`` every ``copy`` zip (and each of its ``mirrors``) must match its sha256 and size, pass the
+installer's zip safety rules and be fully declared in ``removal`` (docs/catalog.md).
+
+    python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]
+
+``--base-dir DIR``: read the catalog as a LOCAL catalog (``catalog.parse(data, "file", DIR)``), so a ``zip_url`` may
+be a plain relative path resolved inside DIR (tests, demos). Without it the catalog is read exactly like the
+network copy the app downloads, and only https links on the allowed hosts are accepted.
+
+Exit code: 0 all OK (warnings allowed), 1 any failure, 2 bad usage or an unreadable file.
+Nothing from a zip is extracted to disk or executed.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import logging
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from arrabha_library import catalog, installer, net  # noqa: E402
+from arrabha_library.common import LibraryError  # noqa: E402
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _err(e: LibraryError) -> str:
+    return f"{e.code}: {e.detail}" if e.detail else e.code
+
+
+def check_top(raw: bytes, data) -> list[str]:
+    """Catalog-wide problems the app would silently ignore (or truncate)."""
+    out = []
+    if len(raw) > catalog.MAX_CATALOG:
+        out.append(f"catalog is {len(raw)} bytes; the app reads at most {catalog.MAX_CATALOG}")
+    if len(data["games"]) > catalog.MAX_GAMES:
+        out.append(f"{len(data['games'])} games; the app reads only the first {catalog.MAX_GAMES}")
+    if "library" in data and catalog.library_notice(data, "0.0.0") is None:
+        out.append("library block is invalid (the app ignores it)")
+    if "report_url" in data and catalog._top_report(data, None) is None:
+        out.append("top-level report_url is invalid (the app ignores it)")
+    return out
+
+
+def warnings_for(g: dict) -> list[str]:
+    """Optional fields worth filling: never a failure."""
+    w = []
+    if g["name_ar"] == g["name_en"]:
+        w.append("name_ar equals name_en")
+    if not g.get("translator"):
+        w.append("no translator")
+    if not g.get("shots"):
+        w.append("no shots")
+    if not g.get("version"):
+        w.append("no version")
+    if not g.get("added"):
+        w.append("no added date")
+    return w
+
+
+def mirrors_of(raw_entry: dict, game: dict) -> tuple[list[str], str]:
+    """(mirror URLs other than zip_url, error). Validated here too, in case this app build predates ``mirrors``."""
+    mir = raw_entry.get("mirrors", [])
+    if not isinstance(mir, list) or any(not net.allowed_url(u) for u in mir):
+        return [], "mirrors must be a list of https URLs on allowed hosts"
+    return [u for u in mir if u != game.get("zip_url")], ""
+
+
+def obtain(game: dict, url: str, tmp: Path, n: int) -> tuple[Path | None, str]:
+    """Download (or, for a local catalog, locate) one copy of the zip and check its sha256 and size."""
+    size, sha = game["size"], game["sha256"]
+    if url == game.get("zip_url") and game.get("zip_local"):
+        p = Path(game["zip_local"])
+        if not p.is_file():
+            return None, f"local zip missing: {game['zip_url']}"
+    else:
+        dest = tmp / f"{game['id']}-{n}.zip"
+        try:
+            p = net.fetch_file(url, dest, size + installer.SIZE_MARGIN, sha)
+        except LibraryError as e:
+            if e.code == "sha256":
+                return None, f"sha256 mismatch (downloaded {e.detail})"
+            return None, f"download failed ({_err(e)})"
+    got = p.stat().st_size
+    if got != size:
+        return None, f"size mismatch (catalog {size}, file {got})"
+    digest = _sha256(p)
+    if digest != sha:
+        return None, f"sha256 mismatch (catalog {sha}, file {digest})"
+    return p, ""
+
+
+def check_zip(game: dict, p: Path) -> tuple[list[str], list[str], int]:
+    """(failures, notes, member count): the installer's own rules plus the removal lists of docs/catalog.md."""
+    fails, notes = [], []
+    try:
+        with zipfile.ZipFile(p) as zf:
+            members = installer.zip_members(zf, p.stat().st_size)
+            names = {installer._member_name(i).lower() for i in zf.infolist() if not i.is_dir()}
+            bad = zf.testzip()
+            if bad:
+                fails.append(f"corrupt member (CRC): {bad}")
+    except LibraryError as e:
+        return [f"zip refused by the installer ({_err(e)})"], notes, 0
+    except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, NotImplementedError) as e:
+        return [f"not a readable zip ({type(e).__name__}: {str(e)[:200]})"], notes, 0
+    rem = game["removal"]
+    declared = {x.lower() for x in rem["delete"] + rem["restore"]}
+    undeclared = sorted(r for r in members if r.lower() not in declared)
+    if undeclared:
+        fails.append(f"{len(undeclared)} zip file(s) not in removal.delete/restore: " + ", ".join(undeclared[:10])
+                     + (" ..." if len(undeclared) > 10 else ""))
+    for k in ("delete", "restore"):
+        missing = [x for x in rem[k] if x.lower() not in names]
+        if missing:
+            fails.append(f"removal.{k} names file(s) not in the zip: " + ", ".join(missing[:10])
+                         + (" ..." if len(missing) > 10 else ""))
+    if any(x == installer.README for x in rem["delete"] + rem["restore"]):
+        notes.append(f"{installer.README} is never installed; listing it in removal is harmless")
+    for d in rem["dirs"]:
+        if not any(r.lower().startswith(d.lower().rstrip("/") + "/") for r in members):
+            notes.append(f"removal.dirs '{d}' holds no file of the zip")
+    shipped = [x for x in game.get("detect", []) if x.rstrip("/").lower() in names
+               or any(r.lower().startswith(x.rstrip("/").lower() + "/") for r in members)]
+    if shipped:
+        notes.append("detect path(s) shipped by the zip itself: " + ", ".join(shipped))
+    return fails, notes, len(members)
+
+
+def check_download(game: dict, raw_entry: dict, tmp: Path) -> tuple[list[str], list[str], str]:
+    """(failures, notes, summary) for one copy entry."""
+    mirrors, why = mirrors_of(raw_entry, game)
+    if why:
+        return [why], [], ""
+    fails, notes, summary, checked = [], [], "", False
+    for n, url in enumerate([game["zip_url"], *mirrors]):
+        label = "zip_url" if n == 0 else f"mirror {n}"
+        p, why = obtain(game, url, tmp, n)
+        if why:
+            fails.append(f"{label}: {why}")
+            continue
+        if not checked:                          # every source has the same bytes: the content is checked once
+            checked = True
+            f, notes, count = check_zip(game, p)
+            fails += f
+            summary = f"{game['size']} bytes, {count} files"
+        if p.parent == tmp:
+            p.unlink(missing_ok=True)
+    if mirrors and not fails:
+        summary += f", {len(mirrors)} mirror(s) identical"
+    return fails, notes, summary
+
+
+def run(path: Path, download: bool = False, base_dir: Path | None = None, out=None) -> int:
+    out = out or sys.stdout
+    say = lambda s="": print(s, file=out)  # noqa: E731
+    try:
+        raw = path.read_bytes()
+        data = catalog._decode(raw)
+    except OSError as e:
+        say(f"FAIL cannot read {path}: {e}")
+        return 2
+    except LibraryError as e:
+        say(f"FAIL {path} is not valid JSON ({e.detail})")
+        return 1
+    origin = "file" if base_dir is not None else "url"
+    try:
+        games, skipped = catalog.parse(data, origin, base_dir)
+    except LibraryError as e:
+        say(f"FAIL the app refuses the whole catalog ({_err(e)})")
+        return 1
+    raws = data["games"]
+    top = check_top(raw, data)
+    rows: list[tuple[str, str, str, str]] = []      # id, install, OK/FAIL, details
+    warns: list[str] = []
+    fails = len(top)
+
+    ids = [g.get("id") for g in raws if isinstance(g, dict)]
+    dups = sorted({i for i in ids if isinstance(i, str) and ids.count(i) > 1})
+    for s in skipped:
+        rows.append((s["id"] or f"#{s['index']}", "?", "FAIL", f"skipped by the app: {s['reason']}"))
+        fails += 1
+    for d in dups:
+        if not any(r[0] == d and "duplicate id" in r[3] for r in rows):
+            rows.append((d, "?", "FAIL", "duplicate id"))
+            fails += 1
+
+    by_index = {}
+    valid_i = [i for i in range(min(len(raws), catalog.MAX_GAMES)) if i not in {s["index"] for s in skipped}]
+    for i, g in zip(valid_i, games):
+        by_index[g["id"]] = raws[i]
+
+    with tempfile.TemporaryDirectory(prefix="check-catalog-") as t:
+        tmp = Path(t)
+        for g in games:
+            w = warnings_for(g)
+            if w:
+                warns.append(f"{g['id']}: " + "; ".join(w))
+            if g["install"] != "copy":
+                rows.append((g["id"], g["install"], "OK", "page only"))
+                continue
+            if not download:
+                rows.append((g["id"], "copy", "OK", "entry valid (zip not downloaded)"))
+                continue
+            print(f"... {g['id']}: downloading and checking", file=sys.stderr, flush=True)
+            f, notes, summary = check_download(g, by_index.get(g["id"], {}), tmp)
+            warns += [f"{g['id']}: {x}" for x in notes]
+            if f:
+                fails += 1
+                rows.append((g["id"], "copy", "FAIL", f[0]))
+                rows += [("", "", "", x) for x in f[1:]]
+            else:
+                rows.append((g["id"], "copy", "OK", summary))
+
+    say(f"Catalog {path}: {len(raws)} entries, {len(games)} valid, origin '{origin}'"
+        + (", zips downloaded" if download else ", zips NOT downloaded (use --download)"))
+    for x in top:
+        say(f"FAIL {x}")
+    w0 = max([len("ID")] + [len(r[0]) for r in rows])
+    say(f"{'ID'.ljust(w0)}  INSTALL  RESULT  DETAILS")
+    for r in rows:
+        say(f"{r[0].ljust(w0)}  {r[1].ljust(7)}  {r[2].ljust(6)}  {r[3]}")
+    if warns:
+        say("Warnings (not failures):")
+        for x in warns:
+            say(f"  {x}")
+    say(f"FAILED: {fails} problem(s)." if fails else "All entries OK.")
+    return 1 if fails else 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Check an Arrabha Library catalog (arabic-games.json).")
+    ap.add_argument("catalog", type=Path)
+    ap.add_argument("--download", action="store_true", help="download every copy zip (and mirror) and check it")
+    ap.add_argument("--base-dir", type=Path, help="read as a local catalog: relative zip_url paths resolve here")
+    a = ap.parse_args(argv)
+    logging.getLogger("arrabha_library").addHandler(logging.NullHandler())   # every problem is printed below
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    return run(a.catalog, a.download, a.base_dir)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
