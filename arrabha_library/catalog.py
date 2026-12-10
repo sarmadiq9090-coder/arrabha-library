@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -245,8 +246,14 @@ def request_url(name: str, base: str | None = None) -> str:
     return f"{base or DEFAULT_REPORT_URL}?title={quote(title, safe='')}&labels=game-request&body={quote(body, safe='')}"
 
 
-def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
-    """(valid games, skipped [{index, id, reason}]). Raises :class:`LibraryError` for a whole-catalog problem."""
+def parse(data, origin: str = "url", base_dir: Path | None = None,
+          remember: bool | None = None) -> tuple[list[dict], list[dict]]:
+    """(valid games, skipped [{index, id, reason}]). Raises :class:`LibraryError` for a whole-catalog problem.
+
+    With publisher keys embedded (:data:`PUBLISHER_PUBKEYS`), each RAW entry's ``signatures`` is checked first
+    (:func:`sig_state`, before ``validate_entry`` rewrites anything) and the entry gets ``signed`` True / False; with
+    none, nothing about signatures changes. ``remember``: keep the ids seen signed (``signed-seen.json``, the rollback
+    guard); default only for the network catalog and its cache, never for a local file or tools/check_catalog.py."""
     if not isinstance(data, dict) or not isinstance(data.get("version"), int) or not isinstance(data.get("games"), list):
         raise LibraryError(BROKEN_AR, "catalog", "missing version or games")
     if data["version"] > SUPPORTED_VERSION:
@@ -255,12 +262,20 @@ def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list
         raise LibraryError(BROKEN_AR, "catalog", "bad version")
     games, skipped, seen = [], [], set()
     top = _top_report(data, None)                   # the catalog-wide default for entries without their own
+    active = bool(PUBLISHER_PUBKEYS)                # none embedded: signatures are not looked at
+    keys = trusted_keys(data)                       # a malformed embedded key verifies nothing (never "unsigned")
+    if remember is None:
+        remember = origin in ("url", "cache")
+    memory = _SeenSigned(remember and active)
     for i, g in enumerate(data["games"][:MAX_GAMES]):
+        state = sig_state(g, DOMAIN_ENTRY, keys) if active else ""
         if top and isinstance(g, dict) and "report_url" not in g:
             g = dict(g, report_url=top)
         e, why = validate_entry(g, origin, base_dir)
         if e and e["id"] in seen:
             e, why = None, "duplicate id"
+        if e and state:
+            e, why = memory.apply(e, state)
         if e is None:
             gid = g.get("id") if isinstance(g, dict) else None
             log.warning("catalog entry %s (%s) skipped: %s", i, gid, why)
@@ -268,7 +283,19 @@ def parse(data, origin: str = "url", base_dir: Path | None = None) -> tuple[list
             continue
         seen.add(e["id"])
         games.append(e)
+    memory.save()
     return games, skipped
+
+
+def skipped_note_ar(skipped: list[dict]) -> str:
+    """The plain Arabic line for entries skipped because of their signature ('' when none was)."""
+    reasons = {s.get("reason") for s in skipped or []}
+    out = []
+    if reasons & {REASON_BAD_SIG, REASON_ROLLBACK, REASON_SEEN_SIGNED}:
+        out.append(SIG_BAD_AR)
+    if REASON_UNSIGNED in reasons:
+        out.append(UNSIGNED_HIDDEN_AR)
+    return " ".join(out)
 
 
 def semver(v) -> tuple | None:
@@ -286,6 +313,10 @@ def library_notice(data, ours: str) -> dict | None:
     lib = data.get("library") if isinstance(data, dict) else None
     if not isinstance(lib, dict):
         return None
+    state = sig_state(lib, DOMAIN_LIBRARY, trusted_keys(data)) if PUBLISHER_PUBKEYS else ""
+    if state == "bad":                        # a signature that does not match: the whole notice is ignored
+        log.warning("catalog library notice ignored: its publisher signature does not verify")
+        return None
     v, url, sha = lib.get("version"), lib.get("url"), lib.get("sha256", "")
     if semver(v) is None or not net.allowed_url(url) or (sha and not (isinstance(sha, str) and _HEX64.match(sha))):
         log.warning("catalog library notice ignored: invalid")
@@ -293,7 +324,8 @@ def library_notice(data, ours: str) -> dict | None:
     new, cur = semver(v), semver(ours)
     if new is None or cur is None or new <= cur:
         return None
-    out: dict[str, Any] = {"version": v, "url": url, "sha256": (sha or "").lower(), "download": "", "size": 0, "changes_ar": []}
+    out: dict[str, Any] = {"version": v, "url": url, "sha256": (sha or "").lower(), "download": "", "size": 0, "changes_ar": [],
+                           "signed": state == "ok"}      # selfupdate.can_run: only a publisher-signed notice starts it
     dl, size = lib.get("download", ""), lib.get("size")
     if dl or size is not None:                # all three or nothing: a download without its size + sha256 is ignored
         if (net.allowed_url(dl) and str(dl).lower().split("?", 1)[0].endswith(".exe") and sha
@@ -305,6 +337,179 @@ def library_notice(data, ours: str) -> dict | None:
     if isinstance(ch, list):
         out["changes_ar"] = [c.strip() for c in ch[:20] if _str(c, 300)]
     return out
+
+
+# ---------------------------------------------------------------- publisher signatures (docs/catalog.md)
+# Arrabha's «انشر» signs each entry on the owner's PC (Ed25519, raw RFC 8032): "signatures": [{"key": <16 hex, a hint>,
+# "ed25519": <base64 of 64 bytes>}] (at most 4) over a domain tag + the canonical JSON of the object without its
+# "signatures" (sorted keys, "," / ":" with no spaces, UTF-8, ASCII keys, no floats / null, integers within +-2**53:
+# byte-identical to arrabha/signing.py and the site's tools/catalog-signatures.mjs). One valid signature by a trusted
+# key is enough. Trusted = the keys below + keys a trusted key vouches for in the catalog's top-level "keys"
+# ("next-key" statements, a planned rotation).
+# EMPTY = signatures are not looked at at all: every entry shows and installs exactly as before (no badge).
+# The public key comes from: python -m arrabha.signing export-public (on the owner's PC; never a private key here).
+PUBLISHER_PUBKEYS: tuple[str, ...] = ()
+# The cut-off (the first release after every copy entry is signed): an unsigned copy entry is then not shown.
+REQUIRE_SIGNED = False
+DOMAIN_ENTRY = b"arrabha-catalog-entry-v1\n"
+DOMAIN_LIBRARY = b"arrabha-library-release-v1\n"
+DOMAIN_NEXT_KEY = b"arrabha-next-key-v1\n"
+SIG_FIELD = "signatures"
+MAX_PUB_SIGS = 4
+MAX_KEY_STATEMENTS = 4
+_SAFE_INT = 2 ** 53
+SIG_BAD_AR = "تجاهلنا تعريباً لأن توقيعه لا يطابق محتواه."
+UNSIGNED_HIDDEN_AR = "لم نعرض تعريباً غير موقّع."
+REASON_BAD_SIG = "signature does not verify"
+REASON_UNSIGNED = "unsigned (signatures are required)"
+REASON_SEEN_SIGNED = "unsigned, but this id was seen signed before"
+REASON_ROLLBACK = "older than a version already seen signed"
+_VNUM = re.compile(r"^\d{1,9}(\.\d{1,9}){0,9}$")
+
+
+def _canon_ok(v) -> bool:
+    if isinstance(v, (bool, str)):
+        return True
+    if isinstance(v, int):
+        return -_SAFE_INT < v < _SAFE_INT
+    if isinstance(v, list):
+        return all(_canon_ok(x) for x in v)
+    if isinstance(v, dict):
+        return all(isinstance(k, str) and k.isascii() and _canon_ok(x) for k, x in v.items())
+    return False                                    # float, None, anything else: not signable
+
+
+def _canonical(obj) -> bytes:
+    """The canonical bytes (raises ValueError for what the publisher never signs)."""
+    if not _canon_ok(obj):
+        raise ValueError("not signable")
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
+def _b64_exact(s, n: int) -> bytes | None:
+    try:
+        b = base64.b64decode(s, validate=True) if isinstance(s, str) else b""
+    except ValueError:
+        return None
+    return b if len(b) == n else None
+
+
+def _embedded_keys() -> list[bytes]:
+    out = []
+    for k in PUBLISHER_PUBKEYS:
+        b = _b64_exact(k, ed25519.KEY_LEN)
+        if b is None:
+            log.error("PUBLISHER_PUBKEYS: %r is not a base64 32-byte key", str(k)[:60])
+        else:
+            out.append(b)
+    return out
+
+
+def key_id(pub: bytes) -> str:
+    return hashlib.sha256(bytes(pub)).hexdigest()[:16]
+
+
+def sig_state(raw, domain: bytes, keys: list[bytes] | None = None) -> str:
+    """"ok" (a valid signature by one of ``keys``, default the embedded ones), "unsigned" (no ``signatures`` field) or
+    "bad" (present but not valid: wrong key, changed content, malformed, more than 4). Never raises."""
+    try:
+        if not isinstance(raw, dict):
+            return "bad"
+        if SIG_FIELD not in raw:
+            return "unsigned"
+        sigs = raw[SIG_FIELD]
+        if not isinstance(sigs, list) or not 0 < len(sigs) <= MAX_PUB_SIGS:
+            return "bad"
+        msg = domain + _canonical({k: v for k, v in raw.items() if k != SIG_FIELD})
+        keys = _embedded_keys() if keys is None else keys
+        for s in sigs:
+            sig = _b64_exact(s.get("ed25519"), ed25519.SIG_LEN) if isinstance(s, dict) else None
+            if sig is not None and any(ed25519.verify(k, msg, sig) for k in keys):
+                return "ok"
+        return "bad"
+    except Exception:  # noqa: BLE001 - never a crash for a hostile catalog: not verified
+        return "bad"
+
+
+def trusted_keys(data) -> list[bytes]:
+    """The embedded keys + the "next" keys of valid next-key statements (top-level ``keys``) signed by a trusted key.
+    [] when no (valid) key is embedded."""
+    keys = _embedded_keys()
+    if not keys:
+        return []
+    stmts = data.get("keys") if isinstance(data, dict) else None
+    stmts = stmts[:MAX_KEY_STATEMENTS] if isinstance(stmts, list) else []
+    changed = True
+    while changed:
+        changed = False
+        for st in stmts:
+            if not isinstance(st, dict) or st.get("type") != "next-key":
+                continue
+            new = _b64_exact(st.get("next"), ed25519.KEY_LEN)
+            if new is None or new in keys or st.get("next_id") != key_id(new):
+                continue
+            if sig_state(st, DOMAIN_NEXT_KEY, keys) == "ok":
+                keys.append(new)
+                changed = True
+    return keys
+
+
+def _vkey(v) -> tuple | None:
+    """A version as numbers for the rollback guard ("1.01.03" -> (1, 1, 3)); None when not plain digits and dots."""
+    v = str(v or "")
+    return tuple(int(x) for x in v.split(".")) if _VNUM.match(v) else None
+
+
+def seen_path() -> Path:
+    return home() / "signed-seen.json"
+
+
+class _SeenSigned:
+    """``signed-seen.json``: {id: the highest version seen with a valid signature}. An id in it is never shown unsigned
+    again, and a signed version older than it is refused (rollback guard). ``on`` False: read nothing, write nothing.
+    A damaged file is read as empty (logged); nothing here ever raises."""
+
+    def __init__(self, on: bool):
+        self.on, self.data, self.dirty = on, {}, False
+        if not on:
+            return
+        try:
+            d = json.loads(seen_path().read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                self.data = {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str)}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            log.warning("signed-seen.json unreadable, starting empty: %s", e)
+
+    def apply(self, e: dict, state: str) -> tuple[dict | None, str]:
+        gid, copy = e["id"], e["install"] == "copy"
+        if state == "bad":
+            return None, REASON_BAD_SIG
+        if state == "unsigned":
+            if copy and REQUIRE_SIGNED:
+                return None, REASON_UNSIGNED
+            if gid in self.data:
+                return None, REASON_SEEN_SIGNED
+            if copy:
+                e["signed"] = False                 # «غير موقّع» (a page entry installs nothing: no mark)
+            return e, ""
+        new, old = _vkey(e.get("version")), _vkey(self.data.get(gid))
+        if new is not None and old is not None and new < old:
+            return None, REASON_ROLLBACK
+        e["signed"] = True
+        if self.on and (gid not in self.data or (new is not None and (old is None or new > old))):
+            self.data[gid] = str(e.get("version") or "")
+            self.dirty = True
+        return e, ""
+
+    def save(self) -> None:
+        if self.on and self.dirty:
+            try:
+                write_json(seen_path(), self.data)
+            except OSError as e:
+                log.warning("signed-seen.json not saved: %s", e)
 
 
 # ---------------------------------------------------------------- signature (docs/catalog.md, "Signature")
@@ -366,14 +571,26 @@ def check_signature(raw: bytes, sig_text) -> bool:
     return False
 
 
+NO_CACHE = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
+
+
+def fresh_url(src: str) -> str:
+    """``src`` with a cache-busting query: GitHub Pages' CDN keeps a copy up to 10 minutes (max-age=600), and a
+    new query is a new cache key there, so a translation published a minute ago is seen now, not in 10 minutes."""
+    u = urlsplit(src)
+    q = (u.query + "&" if u.query else "") + f"t={int(time.time())}"
+    return u._replace(query=q).geturl()
+
+
 def _fetch(src: str) -> tuple[bytes, str]:
     """The catalog's raw bytes and, when signatures are required, its verified .sig text. A missing or invalid
-    signature is a failed fetch (LibraryError ``signature``): nothing new is trusted."""
-    raw = net.fetch_bytes(src, MAX_CATALOG, timeout=20)
+    signature is a failed fetch (LibraryError ``signature``): nothing new is trusted. Both reads skip the CDN's
+    copy (:func:`fresh_url` + no-cache headers); the cache file keeps ``src`` itself."""
+    raw = net.fetch_bytes(fresh_url(src), MAX_CATALOG, timeout=20, headers=NO_CACHE)
     if not signature_required():
         return raw, ""
     try:
-        sig = net.fetch_bytes(sig_url(src), MAX_SIG, timeout=SIG_TIMEOUT).decode("ascii")
+        sig = net.fetch_bytes(fresh_url(sig_url(src)), MAX_SIG, timeout=SIG_TIMEOUT, headers=NO_CACHE).decode("ascii")
     except (LibraryError, UnicodeDecodeError) as e:
         raise LibraryError(SIG_AR, "signature", f"no signature: {e}"[:300]) from e
     if not check_signature(raw, sig):
@@ -433,7 +650,7 @@ def _load(src: str) -> dict:
             now = time.strftime("%Y-%m-%d %H:%M")
             _write_cache(src, raw, sig, now)
             res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION),
-                       report_base=_top_report(data))
+                       report_base=_top_report(data), warning_ar=skipped_note_ar(skipped))
             return res
         except LibraryError as e:
             log.warning("catalog fetch failed: %s", e)
@@ -443,7 +660,7 @@ def _load(src: str) -> dict:
             games, skipped = parse(data, "cache")
             res.update(games=games, skipped=skipped, origin="cache", updated=str(c.get("fetched_at", "")),
                        library=library_notice(data, VERSION),
-                       warning_ar=f"{why} نعرض آخر نسخة محفوظة من الفهرس.")
+                       warning_ar=f"{why} نعرض آخر نسخة محفوظة من الفهرس. {skipped_note_ar(skipped)}".strip())
         except (OSError, ValueError, KeyError, TypeError, LibraryError) as e:
             if isinstance(e, LibraryError) and e.code == "signature":
                 log.warning("catalog cache refused: %s", e)
@@ -460,6 +677,7 @@ def _load(src: str) -> dict:
         data = _decode(raw)
         games, skipped = parse(data, "file", p.parent)
         res.update(games=games, skipped=skipped, origin="file", library=library_notice(data, VERSION),
+                   warning_ar=skipped_note_ar(skipped),
                    updated=time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)))
     except OSError:
         res["error_ar"] = UNAVAILABLE_AR
@@ -481,7 +699,7 @@ def load_cached(src: str | None = None) -> dict | None:
             log.warning("catalog cache refused: %s", e)
         return None
     return {"games": games, "skipped": skipped, "origin": "cache", "updated": str(c.get("fetched_at", "")),
-            "warning_ar": "", "error_ar": "", "source": src, "library": library_notice(data, VERSION),
+            "warning_ar": skipped_note_ar(skipped), "error_ar": "", "source": src, "library": library_notice(data, VERSION),
             "stale": True}
 
 

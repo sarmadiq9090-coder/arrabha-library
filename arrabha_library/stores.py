@@ -159,6 +159,45 @@ def gamepass_dir(game: dict) -> str:
     return xbox_games().get(want, "")
 
 
+PROTECTED_NAMES = ("xboxgames", "modifiablewindowsapps", "windowsapps")
+
+
+def _parts(p: str) -> list[str]:
+    """Lower-cased path components, both separators, trailing dots/spaces dropped as Windows does."""
+    return [x.rstrip(". ").casefold() for x in re.split(r"[\\/]+", p) if x]
+
+
+def in_protected_store(folder) -> bool:
+    """True when ``folder`` is inside a Game Pass / Microsoft Store folder (XboxGames, ModifiableWindowsApps or
+    WindowsApps on any drive, any case), checked on the path as given and on its real path (junctions, symlinks,
+    8.3 short names resolved), and also under any Xbox root in use. «اختر مجلداً» must never point the app there."""
+    raw = os.path.abspath(str(folder or ""))
+    cands = [raw]
+    try:
+        cands.append(str(Path(raw).resolve(strict=False)))
+    except (OSError, RuntimeError, ValueError):
+        return True                            # cannot tell where it really is: refuse
+    try:
+        cands.append(os.path.realpath(raw))
+    except (OSError, ValueError):
+        pass
+    for c in cands:
+        if any(x in PROTECTED_NAMES for x in _parts(c)):
+            return True
+    roots = []
+    for r in xbox_roots():
+        roots.append(os.path.normcase(os.path.abspath(str(r))))
+        try:
+            roots.append(os.path.normcase(str(Path(r).resolve(strict=False))))
+        except (OSError, RuntimeError, ValueError):
+            pass
+    for c in cands:
+        n = os.path.normcase(c)
+        if any(n == r or n.startswith(r.rstrip("\\/") + os.sep) for r in roots if r):
+            return True
+    return False
+
+
 def gamepass_info(game: dict, folder: str) -> dict:
     """The card's short line, the details' explanation and the folder found."""
     return {"gamepass": True, "message_ar": GAMEPASS_AR, "gamepass_dir": folder,

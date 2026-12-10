@@ -12,7 +12,9 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 |---|---|---|---|
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
-| `library` (top) | object | no | `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
+| `library` (top) | object | no | (`signatures` allowed, see "Publisher signatures") `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
+| `keys` (top) | array | no | at most 4 next-key statements `{"type": "next-key", "next": <base64 key>, "next_id": <16 hex>, "date", "signatures"}` (see "Publisher signatures") |
+| `signatures` | array | no | on an entry and on `library`: the publisher's Ed25519 signatures (see "Publisher signatures"). Ignored while the app embeds no publisher key. |
 | `id` | string | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique (it names the backup folder) |
 | `name_ar`, `name_en` | string | yes | display names (≤ 200 chars) |
 | `store` | string | yes | `steam`, `gog`, `epic` or `other` |
@@ -71,7 +73,39 @@ A network or cached catalog never accepts a local path.
 * `اقرأني.txt` at the root is never installed; «نزّل الملف فقط» shows it as the manual steps.
 * Nothing from the zip is ever executed.
 
-## Signature
+## Publisher signatures
+
+Arrabha's «انشر» signs each entry it publishes on the owner's PC (its key never leaves that PC; design 2026-12-10).
+This is the trust anchor for entries and the app's own update; the whole-file `.sig` below stays as it is.
+
+* **Format**: `"signatures": [{"key": "<first 16 hex of sha256(public key)>", "ed25519": "<base64 of 64 bytes>"}]`,
+  1 to 4 items; one valid signature by a trusted key is enough (`key` is only a hint). Signed bytes: a domain tag,
+  then the canonical JSON of the object WITHOUT its `signatures` (keys sorted, `,` / `:` with no spaces, UTF-8, ASCII
+  keys; floats, `null` and integers of 2^53 or more are never signed). Tags: `arrabha-catalog-entry-v1\n` (an entry),
+  `arrabha-library-release-v1\n` (the top-level `library`), `arrabha-next-key-v1\n` (a next-key statement). The whole
+  entry is covered, including fields added later.
+* **Keys**: `PUBLISHER_PUBKEYS` in `arrabha_library/catalog.py` (base64 of 32 bytes; from `python -m arrabha.signing
+  export-public` on the owner's PC). Trusted = those + the `next` key of each valid next-key statement in the top-level
+  `keys` signed by a trusted key (planned rotation).
+* **Empty `PUBLISHER_PUBKEYS`** (1.2.1 as shipped): signatures are not looked at; every entry shows and installs
+  exactly as before, with no mark. Older apps ignore the field too (an unknown field is never an error).
+* **With a key**, checked on the RAW entry before `validate_entry`:
+  * a signature that is present but does not verify (changed content, wrong key, malformed, more than 4): the entry is
+    skipped, and the app says «تجاهلنا تعريباً لأن توقيعه لا يطابق محتواه.»;
+  * an unsigned `copy` entry: shown and installable as before, marked «غير موقّع» (its title: «لم يُوقَّع هذا التعريب
+    بمفتاح ناشر عرّبها بعد، ويمكنك تثبيته كما من قبل.»); «التفاصيل» says «موقّع من ناشر عرّبها» for a signed one;
+  * `signed-seen.json` (data folder) remembers each id seen signed with its highest version: that id is never shown
+    unsigned again, and a signed version older than it is refused (rollback guard). Only the network catalog and its
+    cache update it; local files and `tools/check_catalog.py` never do;
+  * `page` entries install nothing: never marked and exempt from the cut-off.
+* **Cut-off**: `REQUIRE_SIGNED = True` (the first release after every `copy` entry is signed) hides unsigned `copy`
+  entries: «لم نعرض تعريباً غير موقّع.»
+* **The app's own update**: the installer is started by the app (after «ثبّت الآن») only when the `library` notice
+  carries a valid publisher signature (its `download`, `size` and `sha256` are inside the signed bytes); a notice whose
+  signature does not verify is ignored; an unsigned one works as before (download, then the user starts the file).
+* `tools/check_catalog.py`: a bad signature fails, an unsigned entry is a warning (until the cut-off).
+
+## Signature (whole file)
 
 A `sha256` in the catalog only proves the zip is the one the catalog names; whoever can change the catalog (a
 compromised GitHub or site account) could name a malicious zip with a matching hash. So the app can require the

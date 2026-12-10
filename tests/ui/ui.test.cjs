@@ -146,6 +146,48 @@ const TESTS = {
     const t = await p.locator('.card[data-id="sardoinky"] .result').first().textContent();
     assert.match(t, /Game Pass/);
   },
+  async "ratings: stars on the card, the players' reasons in the details, «قيّم هذا التعريب» only on an installed translation"(p) {
+    const card = p.locator('.card[data-id="click-the-button"]').first();
+    const fact = await card.locator(".facts .rating").getAttribute("aria-label");
+    assert.match(fact, /4\.3 من 5، من 12 تقييماً/);
+    assert.strictEqual(await p.locator('.card[data-id="cat-mail-co"] .facts .rating').count(), 0, "fewer than 3 ratings: hidden");
+    await card.locator('[data-act="more"]').click();
+    assert.strictEqual(await card.locator(".menu button", {hasText: "قيّم هذا التعريب"}).count(), 1);
+    await p.keyboard.press("Escape");
+    const other = p.locator('.card[data-id="prison-architect"]').first();
+    await other.locator('[data-act="more"]').click();
+    assert.strictEqual(await other.locator(".menu button", {hasText: "قيّم"}).count(), 0, "not installed: no rating button");
+    await p.keyboard.press("Escape");
+    await card.locator('[data-act="details"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    const t = await p.locator("#dlg-body").textContent();
+    assert.match(t, /تقييم اللاعبين/); assert.match(t, /ممتازة: 8/); assert.match(t, /مجهولة وتقريبية/);
+    assert.ok(await p.locator("#dlg-body button", {hasText: "قيّم هذا التعريب"}).count(), "the button in the details too");
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+  },
+  async "«بلّغ عن سطر خاطئ»: search the installed translation's own lines, pick one and a reason (nothing sent before the site's page)"(p) {
+    const card = p.locator('.card[data-id="click-the-button"]').first();
+    await card.locator('[data-act="details"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    await p.locator('#dlg-body button[data-act="report-line"]').click();
+    await waitFor(p, () => !!document.getElementById("rl-q"), "the report-line window");
+    assert.ok(await p.locator("#dlg-actions button.primary").isDisabled(), "nothing chosen: the button waits");
+    await p.fill("#rl-q", "الزر");
+    await waitFor(p, () => document.querySelectorAll("#rl-list input").length === 2, "two lines found");
+    const shown = await p.locator("#rl-list label").allTextContents();
+    assert.deepStrictEqual(shown.map((t) => t.trim()), ["لا تضغط الزر", "اضغط الزر الأحمر"]);
+    await p.locator("#rl-list label").first().click();
+    assert.ok(await p.locator("#dlg-actions button.primary").isDisabled(), "a line without a reason: still waits");
+    await p.locator(".rl-reasons label", {hasText: "خطأ إملائي"}).click();
+    assert.ok(!(await p.locator("#dlg-actions button.primary").isDisabled()), "line + reason: ready");
+    assert.deepStrictEqual(await axeCheck(p, "report-line window"), []);
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    const other = p.locator('.card[data-id="prison-architect"]').first();
+    await other.locator('[data-act="details"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details of a translation not installed");
+    assert.strictEqual(await p.locator('#dlg-body button[data-act="report-line"]').count(), 0, "not installed: no button");
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+  },
   async "download only shows the numbered manual steps"(p) {
     const card = p.locator('.card[data-id="prison-architect"]').first();
     await card.locator('[data-act="more"]').click();
@@ -260,6 +302,41 @@ const TESTS2 = {
   },
 };
 
+/* a throwaway publisher key embedded for the run (tools/demo_server.py --publisher-key): cat-mail-co and the app-update notice
+   are signed, the others are not */
+const TESTS_SIGNED = {
+  async "publisher signatures: «غير موقّع» only on unsigned cards, «موقّع من ناشر عرّبها» and «ما الجديد» in the details, axe clean"(p) {
+    const unsigned = p.locator('.card[data-id="click-the-button"] [data-sign="unsigned"]');
+    assert.strictEqual(await unsigned.count(), 1, "the unsigned card has the badge");
+    assert.strictEqual(await unsigned.textContent(), "غير موقّع");
+    assert.match(await unsigned.getAttribute("title"), /لم يُوقَّع هذا التعريب بمفتاح ناشر عرّبها بعد، ويمكنك تثبيته كما من قبل/);
+    assert.strictEqual(await p.locator('.card[data-id="cat-mail-co"] [data-sign]').count(), 0, "the signed card: no badge");
+    assert.strictEqual(await p.locator('.card[data-id="one-million-coins"] [data-sign]').count(), 0, "a page entry: no badge");
+    const bad = await axeCheck(p, "cards with badges");
+    await p.locator('.card[data-id="cat-mail-co"] [data-act="details"]').first().click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    let t = await p.locator("#dlg-body").textContent();
+    assert.match(t, /موقّع من ناشر عرّبها/); assert.match(t, /ما الجديد في هذه النسخة/); assert.match(t, /خط أوضح في الرسائل/);
+    bad.push(...await axeCheck(p, "signed details"));
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    await p.locator('.card[data-id="click-the-button"] [data-act="details"]').first().click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    t = await p.locator("#dlg-body").textContent();
+    assert.match(t, /غير موقّع: لم يُوقَّع هذا التعريب/); assert.doesNotMatch(t, /موقّع من ناشر/);
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    assert.deepStrictEqual(bad, []);
+  },
+};
+const TESTS_SIGNED_UPDATE = {
+  async "a publisher-signed app-update notice offers «ثبّت الآن» (the demo never starts the file)"(p) {
+    await p.locator('#banners [data-act="appupdate"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open && /التحديث جاهز/.test(document.getElementById("dlg-title").textContent),
+      "update ready", 15000);
+    assert.ok((await dlgState(p)).buttons.includes("ثبّت الآن"), JSON.stringify(await dlgState(p)));
+    await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+  },
+};
+
 async function run(tests, extra) {
   const demo = await startDemo(extra);
   const browser = await chromium.launch();
@@ -289,7 +366,9 @@ async function run(tests, extra) {
 
 (async () => {
   const failed = await run(Object.assign({}, TESTS, TESTS_NEW)) + await run(TESTS2, ["--installed", "", "--no-games", "--app-update"])
-    + await run(TESTS_BIG, ["--installed", "", "--many", "1000"]);
+    + await run(TESTS_BIG, ["--installed", "", "--many", "1000"])
+    + await run(TESTS_SIGNED, ["--installed", "click-the-button", "--publisher-key"])
+    + await run(TESTS_SIGNED_UPDATE, ["--installed", "", "--publisher-key", "--app-update"]);
   console.log(failed ? failed + " failed" : "all passed");
   process.exit(failed ? 1 : 0);
 })();

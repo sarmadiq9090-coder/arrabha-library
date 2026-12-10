@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
+import unicodedata
 from typing import Any
 from urllib.parse import quote
 
@@ -26,21 +28,47 @@ def cache_path():
     return home() / "requests-cache.json"
 
 
+# The site filters names before publishing (tools/sync-game-requests.mjs); these are re-checked here in case the file is
+# old, edited by hand or not from that script: a shown name never carries a link, an e-mail, an @handle, a phone-like
+# number, invisible / control characters, or a rating row (@rate|...).
+_LINK = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)|\S@\S+\.\S|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|gg|tv|me|ly|app|"
+                   r"dev|xyz|ru|cn|info|biz|co|ws|to|cc|link|click|shop|store|site|online|top|vip)\b", re.I)
+_HANDLE = re.compile(r"(?:^|[^\w])@[\w.]{2,}")
+_PHONE = re.compile(r"\+?\d(?:[\s().\/-]*\d){6,}")
+
+
+def safe_name(name: object) -> str:
+    """The name trimmed, or '' when it must not be shown."""
+    if not isinstance(name, str):
+        return ""
+    n = " ".join(name.split())
+    if not 2 <= len(n) <= 80 or n.startswith("@"):
+        return ""
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") for c in n):
+        return ""
+    if not any(c.isalpha() for c in n):
+        return ""
+    if _LINK.search(n) or _HANDLE.search(n) or _PHONE.search(n):
+        return ""
+    return n
+
+
 def clean(data) -> dict:
-    """{updated, requests: [{name, count, latest}]}: only well-formed entries, at most MAX_ITEMS, most requested first."""
+    """{updated, requests: [{name, count, latest}]}: only well-formed entries with a safe name, at most MAX_ITEMS, most
+    requested first."""
     out: list[dict[str, Any]] = []
     reqs = data.get("requests") if isinstance(data, dict) else None
     for r in reqs if isinstance(reqs, list) else []:
         if not isinstance(r, dict):
             continue
-        name, count = r.get("name"), r.get("count")
-        if not (isinstance(name, str) and 2 <= len(name.strip()) <= 80):
+        name, count = safe_name(r.get("name")), r.get("count")
+        if not name:
             continue
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             continue
         lt = r.get("latest")
         latest = lt if isinstance(lt, str) and len(lt) == 10 else ""
-        out.append({"name": name.strip(), "count": min(count, 10 ** 6), "latest": latest})
+        out.append({"name": name, "count": min(count, 10 ** 6), "latest": latest})
     out.sort(key=lambda x: (-x["count"], x["name"]))
     upd = data.get("updated") if isinstance(data, dict) else None
     return {"updated": upd if isinstance(upd, str) and len(upd) == 10 else "", "requests": out[:MAX_ITEMS]}

@@ -4,7 +4,8 @@ r"""Build the Windows installer: ``python tools/build_installer.py`` -> ``dist\A
 
 * The version comes from ``arrabha_library/__init__.py`` (VERSION, SemVer) at the built commit.
 * The app is ``git archive <ref>`` (committed files only) in ``app\``; stdlib only, so no packages are installed.
-* Python is the embeddable CPython 3.12.3 zip, pinned by sha256. It is taken from ``ARRABHA_TOOLS_EXTRA``
+* Python is the embeddable CPython 3.12.10 zip (the last 3.12 release with Windows binaries; later 3.12.x security
+  releases are source-only), pinned by sha256 (python.org's sigstore bundle and published MD5 agree). It is taken from ``ARRABHA_TOOLS_EXTRA``
   (default ``E:\arrabha-tools``) and never downloaded unless ``--fetch-python`` is given (python.org, then checked).
 * Inno Setup (free) must already be installed: ``ISCC.exe`` from ``ARRABHA_ISCC``, the usual folders or
   ``E:\arrabha-tools\innosetup-*\app``. When it is missing the script writes the ``.iss`` and stops (exit 2); it
@@ -35,9 +36,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 TOOLS = Path(os.environ.get("ARRABHA_TOOLS_EXTRA") or r"E:\arrabha-tools")
-PYEMBED = {"zip": TOOLS / "python-3.12.3-embed" / "python-3.12.3-embed-amd64.zip",
-           "sha256": "38b265fc0612027a126ae54d2485101f041b61893e41ef4f421dee6ac618a99e",
-           "url": "https://www.python.org/ftp/python/3.12.3/python-3.12.3-embed-amd64.zip"}
+PYEMBED = {"zip": TOOLS / "python-3.12.10-embed" / "python-3.12.10-embed-amd64.zip",
+           "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+           "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"}
 
 LAUNCH = r'''import os, sys
 here = os.path.dirname(os.path.abspath(__file__))

@@ -117,9 +117,9 @@ def _stream(resp, cap: int, sink, start: int = 0, h=None) -> tuple[int, str]:
 
 
 def fetch_bytes(url: str, cap: int, hosts: frozenset = ALLOWED_HOSTS, timeout: int = TIMEOUT,
-                accept: str = "*/*") -> bytes:
+                accept: str = "*/*", headers: dict | None = None) -> bytes:
     buf = bytearray()
-    with _open(url, timeout, hosts, accept) as resp:
+    with _open(url, timeout, hosts, accept, headers) as resp:
         _stream(resp, cap, buf.extend)
     return bytes(buf)
 

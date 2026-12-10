@@ -8,6 +8,8 @@ a local catalog in ``<dir>``; never a real game.
 ``--start-install ID``: start that install through the API right after the server is up (a page opened then shows it).
 ``--no-games``: none of the games is "on this PC" (the «لم نجد على هذا الحاسوب» screen); use with ``--installed ""``.
 ``--app-update``: the catalog announces a newer app with a (fake, local) installer download.
+``--publisher-key``: a throwaway publisher key made for this run (never saved) is embedded and signs cat-mail-co and the
+app-update notice; the other entries stay unsigned («غير موقّع»).
 """
 from __future__ import annotations
 
@@ -52,7 +54,7 @@ EPIC = ("epic-demo", "EpicDemoApp", "EpicDemo", "لعبة إيبك التجري�
 SETUP = b"MZ demo installer, never run"
 
 
-def make(root: Path, no_games: bool = False, app_update: bool = False, many: int = 0) -> dict:
+def make(root: Path, no_games: bool = False, app_update: bool = False, many: int = 0, seed: bytes | None = None) -> dict:
     if root.exists():
         if not (root / ".arrabha-library-demo").is_file():
             raise SystemExit(f"refusing to reuse {root}: not a demo folder made by this tool (pick a new path)")
@@ -76,6 +78,10 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
                 f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"installdir"\t\t"{folder}"\n\t"buildid"\t\t"{gbuild}"\n}}\n',
                 encoding="utf-8")
         files = {"Data/strings.txt": os.urandom(2 << 20), "Data/ar/font.dat": b"font"}
+        if gid == "click-the-button":                    # demo only: a translation published with its line index
+            files["arrabha-lines.json"] = json.dumps({"kind": "arrabha-lines", "format": 1, "fields": ["id", "ar"], "lines": [
+                ["0123456789ab", "اضغط الزر الأحمر"], ["0123456789ac", "لا تضغط الزر"], ["0123456789ad", "انتهت اللعبة"],
+                ["0123456789ae", "إعدادات الصوت"]]}, ensure_ascii=False).encode("utf-8")
         z = cat / f"{gid}.zip"
         with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:
             for n, b in files.items():
@@ -87,7 +93,8 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
                       "sha256": hashlib.sha256(data).hexdigest(),
                       "page": f"https://fastkiwi.app/game-localizations/{gid}/",
                       "detect": [f"{folder or 'Sardoinky'}.exe"],
-                      "removal": {"delete": ["Data/ar/font.dat"], "dirs": ["Data/ar"], "restore": ["Data/strings.txt"]},
+                      "removal": {"delete": ["Data/ar/font.dat"] + (["arrabha-lines.json"] if "arrabha-lines.json" in files else []),
+                                  "dirs": ["Data/ar"], "restore": ["Data/strings.txt"]},
                       **extra})
     gid, app, folder, ar, en = EPIC                       # an Epic Games install (fake launcher manifest)
     d = root / "Epic Games" / folder
@@ -119,6 +126,19 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
                           "download": "https://github.com/sarmadiq9090-coder/arrabha-library/releases/download/v9.9.0/"
                                       "ArrabhaLibrary-Setup-9.9.0.exe", "size": len(SETUP),
                           "changes_ar": ["مثال: صفحة مساعدة جديدة.", "مثال: تنزيل التحديث من داخل المكتبة."]}
+    if seed:                                              # demo only: a throwaway publisher key signs some of it
+        import base64
+
+        from arrabha_library import catalog, ed25519
+
+        def sign(obj: dict, domain: bytes) -> dict:
+            sig = ed25519.sign(seed, domain + catalog._canonical(obj))
+            return dict(obj, signatures=[{"key": catalog.key_id(ed25519.public_key(seed)),
+                                          "ed25519": base64.b64encode(sig).decode()}])
+        games[0] = sign(dict(games[0], changes_ar=["مثال: سطور جديدة في قائمة الإعدادات.", "مثال: خط أوضح في الرسائل."]),
+                        catalog.DOMAIN_ENTRY)
+        if "library" in top:
+            top["library"] = sign(top["library"], catalog.DOMAIN_LIBRARY)
     (cat / "catalog.json").write_text(json.dumps(top, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"home": root / "home", "lib": root / "lib", "catalog": cat / "catalog.json"}
 
@@ -134,13 +154,21 @@ def main() -> int:
     ap.add_argument("--no-games", action="store_true")
     ap.add_argument("--app-update", action="store_true")
     ap.add_argument("--many", type=int, default=0, help="add this many games not on this PC (a big catalog)")
+    ap.add_argument("--publisher-key", action="store_true", help="a throwaway publisher key signs some entries")
     a = ap.parse_args()
-    p = make(Path(a.dir), a.no_games, a.app_update, a.many)
+    seed = os.urandom(32) if a.publisher_key else None
+    p = make(Path(a.dir), a.no_games, a.app_update, a.many, seed)
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
                       ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"),
                       ARRABHA_XBOX_DIRS=str(Path(a.dir) / "xbox"))
-    from arrabha_library import catalog, installer, jobs, net, popular, server, steam
+    from arrabha_library import catalog, installer, jobs, net, popular, ratings, server, steam
     server.WARM_COVERS = False           # demo only: no picture fetch in the background
+    if seed:                             # demo only: the throwaway key, and the fake installer is never started
+        import base64
+
+        from arrabha_library import ed25519, selfupdate
+        catalog.PUBLISHER_PUBKEYS = (base64.b64encode(ed25519.public_key(seed)).decode(),)
+        selfupdate.start_installer = lambda path: print(f"demo: would start {Path(path).name}", flush=True)
     if not hasattr(os, "startfile"):     # demo only, off Windows: say what would open instead of failing
         server.open_external = lambda target: print(f"demo: would open {target}", flush=True)
     fake_list = popular.clean({"updated": "2026-12-09", "requests": [   # demo only: the requests list is not fetched
@@ -148,6 +176,11 @@ def main() -> int:
         {"name": "Cat Mail Co.", "count": 4, "latest": "2026-12-01"},
         {"name": "Hades II", "count": 2, "latest": "2026-11-20"}]})
     popular.load = lambda refresh=False, now=None: dict(fake_list, offline=False)
+    fake_ratings = ratings.clean({"games": {                         # demo only: the ratings are not fetched
+        "click-the-button": {"count": 12, "average": 4.3, "reasons": {"great": 8, "font": 3, "english": 1}},
+        "cat-mail-co": {"count": 2, "average": 5}}})                   # under 3: hidden, as in the app
+    ratings.load = lambda now=None: fake_ratings
+    ratings.cached = lambda: fake_ratings
     if a.app_update:                     # demo only: the "download" of the installer is local
         def fake_fetch(url, dest, cap, sha256):
             for i in range(1, 11):

@@ -48,10 +48,16 @@ function card(g, grid) {
   /* under the picture: the name, one short line, and the buttons. Everything else is in «التفاصيل». */
   const body = el("div", {class: "body"});
   body.append(el("h3", {text: g.name_ar}), el("p", {class: "en ltr", lang: "en", text: g.name_en}));
+  if (g.is_new) body.append(el("p", {class: "newmark"}, el("span", {class: "badge compat-ok", text: "جديد"}),
+    el("span", {class: "small soft", text: " أُضيف منذ زيارتك السابقة"})));
+  /* «غير موقّع»: only when the app embeds a publisher key (the catalog then says signed true / false; no key: no field) */
+  if (g.signed === false) body.append(el("p", {class: "signmark"}, el("span", {class: "badge", "data-sign": "unsigned", title: UNSIGNED_WHY, text: "غير موقّع"})));
   const facts = el("ul", {class: "facts"});
   if (g.scope) facts.append(el("li", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
   if (g.size) facts.append(el("li", {dir: "rtl", text: mb(g.size)}));
   if (typeof g.downloads === "number") facts.append(el("li", {text: "نُزّل " + g.downloads.toLocaleString("en") + " مرة"}));
+  const rt = ratingFact(g);
+  if (rt) facts.append(rt);
   if (st.state === "installed" && st.update_available) facts.append(el("li", {text: "نسخة جديدة: " + (g.version || "")}));
   if (facts.childNodes.length) body.append(facts);
   const cp = compatLine(g, st);
@@ -115,6 +121,91 @@ function card(g, grid) {
   return li;
 }
 
+/* «★ 4.3 (12 تقييماً)»: the players' ratings from the site (data/ratings.json), only when there are enough of them */
+const REASON_AR = {great: "ممتازة", errors: "أخطاء في الترجمة", font: "الخط غير واضح", clipped: "نص مقطوع أو خارج مكانه",
+  english: "كلمات بقيت بالإنجليزية", update: "لا تعمل بعد تحديث اللعبة"};
+function ratingCount(n) { return n + " " + (n >= 3 && n <= 10 ? "تقييمات" : "تقييماً"); }
+function ratingFact(g) {
+  const r = g.rating;
+  if (!r || typeof r.average !== "number" || typeof r.count !== "number" || r.count < 3) return null;
+  const avg = r.average.toFixed(1);
+  return el("li", {class: "rating", "aria-label": "تقييم اللاعبين " + avg + " من 5، من " + ratingCount(r.count)},
+    el("span", {class: "star", "aria-hidden": "true", text: "★"}), el("bdi", {dir: "ltr", "aria-hidden": "true", text: avg}),
+    el("span", {"aria-hidden": "true", text: " (" + ratingCount(r.count) + ")"}));
+}
+function ratingBlock(g) {
+  const r = g.rating;
+  const box = [el("h3", {text: "تقييم اللاعبين"})];
+  if (r && typeof r.average === "number" && r.count >= 3) {
+    box.push(el("p", {class: "rating big", "aria-label": "المعدّل " + r.average.toFixed(1) + " من 5، من " + ratingCount(r.count)},
+      el("span", {class: "star", "aria-hidden": "true", text: "★"}), el("bdi", {dir: "ltr", "aria-hidden": "true", text: r.average.toFixed(1)}),
+      el("span", {"aria-hidden": "true", text: " من 5 · " + ratingCount(r.count)})));
+    const rs = Object.entries(r.reasons || {}).filter(([c, n]) => REASON_AR[c] && n > 0).sort((a, b) => b[1] - a[1]);
+    if (rs.length) {
+      const ul = el("ul", {class: "reasons"});
+      for (const [c, n] of rs) ul.append(el("li", {text: REASON_AR[c] + ": " + n}));
+      box.push(ul);
+    }
+  } else box.push(el("p", {class: "small soft", text: "لا تقييمات كافية بعد. تظهر الأرقام حين يقيّم التعريبَ ثلاثة لاعبين على الأقل."}));
+  box.push(el("p", {class: "small soft", text: "التقييمات مجهولة وتقريبية: لا نعرف من قيّم، وقد يقيّم الشخص نفسه أكثر من مرة."}));
+  return box;
+}
+async function rateOne(g) {
+  const r = await api("/api/rate", {id: g.id});
+  if (!r.ok) { okOrToast(r); return; }
+  toast("فتحنا صفحة التقييم في المتصفح. اختر النجوم والسبب ثم اضغط «أرسل التقييم». التقييم مجهول وتقريبي.");
+  load({quiet: true});
+}
+
+/* «بلّغ عن سطر خاطئ»: search the lines of the INSTALLED translation (its own index file, read on this PC), pick one and a
+   reason; the site's page opens with only the ids and the reason code (the line's text never leaves this PC) */
+const LINE_REASONS = [["wrong", "ترجمة خاطئة"], ["english", "كلمة بقيت بالإنجليزية"], ["clipped", "نص مقطوع أو خارج مكانه"],
+  ["broken", "حروف مقلوبة أو متقطعة"], ["names", "اسم أو مصطلح غير موحّد"], ["spelling", "خطأ إملائي"]];
+async function reportLine(g) {
+  const q = el("input", {type: "search", id: "rl-q", maxlength: "200", autocomplete: "off", "aria-describedby": "rl-help"});
+  const list = el("div", {class: "rl-list", id: "rl-list", role: "radiogroup", "aria-label": "الأسطر التي وجدناها"});
+  const status = el("p", {class: "small soft", id: "rl-status", role: "status", "aria-live": "polite",
+    text: "اكتب كلمتين على الأقل من السطر كما ظهر في اللعبة."});
+  const reasons = el("fieldset", {class: "rl-reasons"}, el("legend", {text: "ما المشكلة في السطر؟"}),
+    ...LINE_REASONS.map(([c, t]) => el("label", {}, el("input", {type: "radio", name: "rl-reason", value: c}), document.createTextNode(" " + t))));
+  let timer = null, seq = 0;
+  const go = () => $("dlg-actions").querySelector(".primary");
+  const picked = () => (document.querySelector("input[name=rl-line]:checked") || {}).value || "";
+  const reason = () => (document.querySelector("input[name=rl-reason]:checked") || {}).value || "";
+  const sel = {line: "", reason: ""};               // kept here: the window's body is emptied when it closes
+  const ready = () => { sel.line = picked(); sel.reason = reason(); const b = go(); if (b) b.disabled = !(sel.line && sel.reason); };
+  const run = async () => {
+    const my = ++seq, text = q.value.trim();
+    if (text.length < 2) { list.replaceChildren(); status.textContent = "اكتب كلمتين على الأقل من السطر كما ظهر في اللعبة."; ready(); return; }
+    const r = await api("/api/lines", {id: g.id, q: text});
+    if (my !== seq) return;
+    if (!r.ok) { list.replaceChildren(); status.textContent = r.message_ar || "تعذّر البحث."; ready(); return; }
+    list.replaceChildren(...r.lines.map((x, i) => el("div", {}, el("label", {},
+      el("input", {type: "radio", name: "rl-line", value: x.l, id: "rl-l" + i}),
+      el("bdi", {dir: "auto", class: "rl-ar", text: x.ar}),
+      x.en ? el("bdi", {dir: "ltr", class: "small soft rl-en", text: x.en}) : null))));
+    status.textContent = r.lines.length ? (r.more ? "أول " + r.lines.length + " سطراً. اكتب كلمات أكثر لتضييق البحث." : "اختر السطر الذي رأيته.")
+      : "لم نجد سطراً بهذه الكلمات. جرّب كلمات أخرى من السطر نفسه.";
+    ready();
+  };
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 250); });
+  list.addEventListener("change", ready);
+  reasons.addEventListener("change", ready);
+  const p = dialog("بلّغ عن سطر خاطئ: «" + g.name_ar + "»", [
+    el("p", {id: "rl-help", text: "اكتب كلمات رأيتها في السطر الخاطئ داخل اللعبة، ثم اختر السطر والسبب."}),
+    el("label", {for: "rl-q", text: "ابحث في أسطر التعريب المثبّت عندك"}), q, status, list, reasons,
+    el("p", {class: "small soft", text: "البلاغ مجهول: يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك. تفتح صفحة في المتصفح لتضغط فيها «أرسل البلاغ»."})],
+    [{text: "إلغاء", value: null}, {text: "تابع إلى صفحة البلاغ", value: "go", cls: "primary"}], {focus: "first"});
+  $("dlg").classList.add("wide");
+  ready();
+  if (await p !== "go") return;
+  const line = sel.line, why = sel.reason;
+  if (!line || !why) { toast("اختر السطر والسبب أولاً.", true); return; }
+  const r = await api("/api/report_line", {id: g.id, line, reason: why});
+  if (!r.ok) { okOrToast(r); return; }
+  toast("فتحنا صفحة البلاغ في المتصفح. تأكّد من السبب ثم اضغط «أرسل البلاغ». البلاغ مجهول.");
+}
+
 /* the version check, in one line on the card: matches / not tested on your version / unknown */
 function compatLine(g, st) {
   if (["no_game", "page", "disabled", "playing_english"].includes(st.state) || g.install !== "copy") return null;
@@ -163,6 +254,8 @@ async function updateOne(g, st, confirmed) {
   if (ok) runJob("/api/update", g, {confirm_build: confirmed()});
 }
 
+const UNSIGNED_WHY = "لم يُوقَّع هذا التعريب بمفتاح ناشر عرّبها بعد، ويمكنك تثبيته كما من قبل.";
+
 /* «التفاصيل»: the game's status screen (state, version, date, update, checks, every action in one place) + notes */
 function detailsDialog(g, st) {
   const out = [];
@@ -187,11 +280,8 @@ function detailsDialog(g, st) {
     out.push(el("p", {text: st.gamepass_why_ar}));
     out.push(el("dl", {class: "kv"}, el("dt", {text: "مجلد نسخة Game Pass"}), el("dd", {}, el("bdi", {dir: "ltr", text: st.gamepass_dir}))));
   }
-  if (st.update_available && (g.changes_ar || []).length) {
-    const ul = el("ul", {class: "changes"});
-    for (const c of g.changes_ar) ul.append(el("li", {text: c}));
-    out.push(el("h3", {text: "ما الجديد في النسخة " + (g.version || "")}), ul);
-  }
+  const whatsNew = () => { const ul = el("ul", {class: "changes"}); for (const c of g.changes_ar) ul.append(el("li", {text: c})); return ul; };
+  if (st.update_available && (g.changes_ar || []).length) out.push(el("h3", {text: "ما الجديد في النسخة " + (g.version || "")}), whatsNew());
   const acts = actionsFor(g, st, () => CONFIRMED.has(g.id));
   const all = [acts.primary, ...acts.more].filter((x) => x && !x.hidden && !x.disabled && !(x.needsConfirm && !CONFIRMED.has(g.id)));
   if (all.length && busyId === null) {
@@ -200,6 +290,9 @@ function detailsDialog(g, st) {
       onclick: () => { $("dlg").close(); x.run(); }})));
     out.push(row);
   }
+  if (g.rating || g.can_rate) out.push(...ratingBlock(g));
+  if (g.can_report_line) out.push(el("div", {class: "acts"}, el("button", {type: "button", class: "ghost", "data-act": "report-line",
+    text: "بلّغ عن سطر خاطئ", onclick: () => reportLine(g)})));
   out.push(el("h3", {text: "عن التعريب"}));
   const n0 = out.length;
   const facts = [];
@@ -219,6 +312,10 @@ function detailsDialog(g, st) {
     for (const [k, v, dir] of facts) dl.append(el("dt", {text: k}), el("dd", {}, el("bdi", {dir: dir || null, text: v})));
     out.push(dl);
   }
+  if (g.signed === true) out.push(el("p", {class: "signline small", "data-sign": "signed", text: "موقّع من ناشر عرّبها"}));
+  else if (g.signed === false) out.push(el("p", {class: "signline small soft", "data-sign": "unsigned"}, el("strong", {text: "غير موقّع: "}), document.createTextNode(UNSIGNED_WHY)));
+  /* «ما الجديد» of this version (catalog changes_ar), also when no update is waiting (then it is shown above, before the buttons) */
+  if (!st.update_available && (g.changes_ar || []).length) out.push(el("h3", {text: "ما الجديد في هذه النسخة"}), whatsNew());
   if (g.enable_ar) out.push(el("div", {class: "enable"}, el("strong", {text: "لتظهر العربية داخل اللعبة"}), el("p", {text: g.enable_ar})));
   if (g.note_ar) out.push(el("p", {text: g.note_ar}));
   if (g.toggle_hint) out.push(el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")));
@@ -258,6 +355,7 @@ function actionsFor(g, st, confirmed) {
   const enable = {text: "فعّل", run: () => runJob("/api/enable", g)};
   const play = {text: "العب", run: () => api("/api/play", {id: g.id}).then(okOrToast)};
   const choose = {text: "حدّد مجلد اللعبة", run: () => chooseFolder(g)};
+  const rate = {text: g.rated ? "غيّر تقييمك" : "قيّم هذا التعريب", act: "rate", hidden: !g.can_rate, run: () => rateOne(g)};
   let primary = null;
   switch (st.state) {
     case "no_game":                       // not on this PC: get the game first; «حدّد مجلد اللعبة» when it is elsewhere
@@ -284,14 +382,14 @@ function actionsFor(g, st, confirmed) {
       more.push(st.previous_version
         ? {text: "ارجع للنسخة السابقة (" + st.previous_version + ")", act: "rollback", run: () => rollbackVersion(g, st)}
         : {text: "ارجع للنسخة السابقة", act: "rollback", disabled: "لا توجد نسخة سابقة محفوظة"});
-      more.push(report, page, remove);
+      more.push(rate, report, page, remove);
       break;
     case "disabled":
-      primary = enable; more.push(page, remove);
+      primary = enable; more.push(rate, page, remove);
       break;
     case "playing_english":
       primary = {text: "فعّل التعريب الآن", act: "enable", run: () => runJob("/api/enable", g)};
-      more.push(page);
+      more.push(rate, page);
       break;
     case "hand_installed":
       primary = {text: "تبنَّ التعريب", run: () => adoptOne(g)};
@@ -303,11 +401,11 @@ function actionsFor(g, st, confirmed) {
       break;
     case "reverted":
       primary = {text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: false})};
-      more.push(verify, page, remove);
+      more.push(verify, rate, page, remove);
       break;
     case "game_updated":
       primary = remove;
-      more.push({text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, page);
+      more.push({text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, rate, page);
       break;
     default:
       more.push(page);

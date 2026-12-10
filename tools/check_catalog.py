@@ -51,12 +51,18 @@ def check_top(raw: bytes, data) -> list[str]:
         out.append("library block is invalid (the app ignores it)")
     if "report_url" in data and catalog._top_report(data, None) is None:
         out.append("top-level report_url is invalid (the app ignores it)")
+    lib = data.get("library")
+    if catalog.PUBLISHER_PUBKEYS and isinstance(lib, dict) and \
+            catalog.sig_state(lib, catalog.DOMAIN_LIBRARY, catalog.trusted_keys(data)) == "bad":
+        out.append("library notice: its publisher signature does not verify (the app ignores the notice)")
     return out
 
 
 def warnings_for(g: dict) -> list[str]:
     """Optional fields worth filling: never a failure."""
     w = []
+    if g.get("signed") is False:
+        w.append("not signed by the publisher yet (shown as «غير موقّع»; refused after the cut-off)")
     if g["name_ar"] == g["name_en"]:
         w.append("name_ar equals name_en")
     if not g.get("translator"):
@@ -214,7 +220,7 @@ def run(path: Path, download: bool = False, base_dir: Path | None = None, out=No
         return 1
     origin = "file" if base_dir is not None else "url"
     try:
-        games, skipped = catalog.parse(data, origin, base_dir)
+        games, skipped = catalog.parse(data, origin, base_dir, remember=False)   # never this PC's signed-seen memory
     except LibraryError as e:
         say(f"FAIL the app refuses the whole catalog ({_err(e)})")
         return 1

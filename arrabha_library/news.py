@@ -44,11 +44,16 @@ def snapshot(games: list[dict]) -> dict:
     return {g["id"]: g.get("version", "") for g in games}
 
 
-def open_app(games: list[dict]) -> list[dict]:
-    """Called once per app start with the loaded catalog: what is new since the last open; then remember now."""
+_UNSET = object()
+
+
+def open_app(games: list[dict], baseline=_UNSET) -> list[dict]:
+    """Called once per app start with the loaded catalog: what is new since the last open; then remember now.
+    ``baseline``: the versions seen before this run (a refresh while the app is open compares with the same
+    last visit, so an entry stays «جديد» for the whole run, and one published meanwhile becomes «جديد» too)."""
     from . import popular
     s = settings.load()
-    items = whats_new(games, s["seen_versions"])
+    items = whats_new(games, s["seen_versions"] if baseline is _UNSET else baseline)
     came = popular.arrived(games)                  # «أخبرني حين يصير معرّباً»: said in the banner until «حسناً»
     if came:
         add_pending(came)

@@ -27,8 +27,10 @@ from . import (
     health,
     installer,
     jobs,
+    linereports,
     news,
     popular,
+    ratings,
     selfupdate,
     settings,
     storage,
@@ -53,8 +55,10 @@ class State:
         self.cat: dict | None = None
         self.status: dict[str, dict] = {}
         self.counts: dict[str, int] = {}
+        self.ratings: dict[str, dict] = {}            # «★ 4.3 (12)»: the site's ratings.json, cached; empty = hidden
         self.recovered: list[dict] = []
         self.whats_new: list[dict] | None = None      # computed once per run, against the last open
+        self.baseline: dict | None = None             # the versions seen at the last visit (before this run)
         self.app_news: list[dict] | None = None       # «ما الجديد في المكتبة» after the app was updated: once per run
 
     def catalog(self, refresh: bool = False) -> dict:
@@ -78,6 +82,10 @@ class State:
                 self.cat = cat
                 self.status.clear()
             threading.Thread(target=self._counts, args=(list(cat["games"]),), daemon=True).start()
+            if WARM_RATINGS:
+                if not self.ratings:
+                    self.ratings = ratings.cached()      # the disk copy now (no network), so the first paint has stars
+                threading.Thread(target=self._ratings, daemon=True).start()
             if WARM_COVERS:
                 threading.Thread(target=covers.warm, args=(list(cat["games"]),), daemon=True).start()
             return cat
@@ -88,6 +96,9 @@ class State:
                 n = counts.count(g["zip_url"])
                 if n is not None:
                     self.counts[g["id"]] = n
+
+    def _ratings(self):
+        self.ratings = ratings.load()               # the network at most hourly; the last good copy when offline
 
     def games(self) -> list[dict]:
         """The catalog's games, plus installed translations the catalog does not list (offline, or removed from
@@ -124,6 +135,7 @@ class State:
 
 STATE = State()
 WARM_COVERS = True                       # tests turn the background picture fetch off
+WARM_RATINGS = True                      # tests turn the background ratings fetch off
 INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
 QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
 DOWNLOADED: dict[str, str] = {}          # gid -> the path of its last saved zip («افتح المجلد» on the card)
@@ -198,12 +210,15 @@ def _from_journal(j: dict) -> dict:
             "tested_builds": [], "offline": True}
 
 
-def _card(g: dict) -> dict:
+RATEABLE = ("installed", "disabled", "playing_english", "reverted", "game_updated")
+
+
+def _card(g: dict, rated: dict | None = None) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
                                  "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
-                                 "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar")}
+                                 "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar", "signed")}
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
     if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
         j = installer.load_journal(g["id"]) or {}
@@ -211,8 +226,18 @@ def _card(g: dict) -> dict:
     out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
+    out["is_new"] = any(x["id"] == g["id"] and x["kind"] == "new" for x in STATE.whats_new or [])   # «جديد»
     if g["id"] in STATE.counts:
         out["downloads"] = STATE.counts[g["id"]]
+    r = STATE.ratings.get(g["id"])
+    if r:
+        out["rating"] = r
+    iv = str(s.get("installed_version") or "")
+    if s.get("state") in RATEABLE and ratings.VERSION_RE.match(iv):   # «قيّم هذا التعريب» / «غيّر تقييمك»
+        out["can_rate"] = True
+        out["rated"] = (rated if rated is not None else ratings.rated()).get(g["id"]) == iv
+        if linereports.available(g["id"]):             # «بلّغ عن سطر خاطئ»: only when this install has its line index
+            out["can_report_line"] = True
     return out
 
 
@@ -221,10 +246,14 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
         STATE.invalidate()
     cat = STATE.catalog(refresh)
     if STATE.whats_new is None and cat["games"] and not cat.get("stale"):
+        STATE.baseline = settings.load()["seen_versions"]     # None on the very first open: nothing is «جديد»
         STATE.whats_new = news.open_app(cat["games"])
+    elif refresh and STATE.whats_new is not None and cat["games"] and cat.get("origin") in ("url", "file"):
+        STATE.whats_new = news.open_app(cat["games"], STATE.baseline)   # a refresh while open: same last visit
     if STATE.app_news is None:
         STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]
+    rated = ratings.rated()
     bad = installer.corrupt_journals()
     j = jobs.busy()
     return {"version": VERSION, "query": q,
@@ -238,7 +267,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "news": news.pending(),
             "app_news": STATE.app_news,
             "job": j.view() if j else None,
-            "games": [_card(g) for g in games]}
+            "games": [_card(g, rated) for g in games]}
 
 
 def app_news() -> list[dict]:
@@ -582,6 +611,29 @@ def api_post(path: str, body: dict) -> dict:
                else popular.request_page(name))
         if body.get("open") is True:
             open_external(url)
+        return {"ok": True, "url": url}
+    if path == "/api/rate":                             # «قيّم هذا التعريب»: the site's rating page; the app sends nothing
+        g = STATE.game(gid)
+        jr = installer.load_journal(gid) or {}
+        st = installer.status(g)
+        ver = str(jr.get("version") or "")
+        if st.get("state") not in RATEABLE or not ver:
+            raise LibraryError("ثبّت التعريب أولاً، ثم قيّمه.", "not_installed")
+        url = ratings.rate_url(g["id"], ver)
+        open_external(url)
+        ratings.remember(g["id"], ver)
+        STATE.invalidate()
+        return {"ok": True, "url": url, "version": ver}
+    if path == "/api/lines":                            # «بلّغ عن سطر خاطئ»: search the installed index, on this PC only
+        STATE.game(gid)
+        return linereports.lines(gid, str(body.get("q") or ""))
+    if path == "/api/report_line":                      # the site's report page with ids and a reason code; no text
+        g = STATE.game(gid)
+        st = installer.status(g)
+        if st.get("state") not in RATEABLE:
+            raise LibraryError("ثبّت التعريب أولاً، ثم بلّغ عن السطر.", "not_installed")
+        url = linereports.report(g["id"], str(body.get("line") or ""), str(body.get("reason") or ""))
+        open_external(url)
         return {"ok": True, "url": url}
     if path == "/api/heartbeat":
         return {"ok": True}

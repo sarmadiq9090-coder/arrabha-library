@@ -182,23 +182,21 @@ class AppUpdate(LibCase):
             x = selfupdate.run(lib, opened.append)
         self.assertEqual((x["started"], opened), (False, [str(selfupdate.folder())]))
 
-    def test_signed_catalog_starts_it(self):
-        lib = catalog.library_notice({"library": self.notice()}, VERSION)
+    def test_signed_notice_starts_it(self):
+        lib = dict(catalog.library_notice({"library": self.notice()}, VERSION), signed=True)   # publisher-signed
         with mock.patch.object(selfupdate.net, "fetch_file", side_effect=self.fake_fetch(SETUP)):
             selfupdate.download(lib)
         started = []
-        with mock.patch.object(catalog, "signature_required", return_value=True), \
-                mock.patch.object(selfupdate, "start_installer", side_effect=started.append):
+        with mock.patch.object(selfupdate, "start_installer", side_effect=started.append):
             self.assertTrue(selfupdate.run(lib, lambda p: None)["started"])
         self.assertEqual(started, [selfupdate.target(lib)])
 
     def test_changed_file_is_never_started(self):
-        lib = catalog.library_notice({"library": self.notice()}, VERSION)
+        lib = dict(catalog.library_notice({"library": self.notice()}, VERSION), signed=True)
         with mock.patch.object(selfupdate.net, "fetch_file", side_effect=self.fake_fetch(SETUP)):
             selfupdate.download(lib)
         selfupdate.target(lib).write_bytes(b"MZ swapped after the check")
-        with mock.patch.object(catalog, "signature_required", return_value=True), \
-                mock.patch.object(selfupdate, "start_installer", side_effect=AssertionError("must not run")):
+        with mock.patch.object(selfupdate, "start_installer", side_effect=AssertionError("must not run")):
             with self.assertRaises(LibraryError) as cm:
                 selfupdate.run(lib, lambda p: None)
         self.assertEqual(cm.exception.code, "sha256")

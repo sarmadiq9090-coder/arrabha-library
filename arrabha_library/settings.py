@@ -14,7 +14,8 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ArrabhaLibrary"
 DEFAULTS = {"theme": "auto", "font": 0, "download_dir": "", "autostart": False, "guide_done": False,
             "seen_versions": None, "last_open": "", "last_background": "", "known_games": None,
-            "alerted": None, "last_version": "", "followed": None, "auto_reapply": False}
+            "alerted": None, "last_version": "", "followed": None, "auto_reapply": False,
+            "rated": None}
 _LOCK = threading.RLock()
 
 

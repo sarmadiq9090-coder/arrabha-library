@@ -285,6 +285,8 @@ def set_folder(game: dict, folder: str) -> dict:
     if game.get("install") != "copy":
         raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
     p = Path(str(folder or ""))
+    if p.is_absolute() and stores.in_protected_store(p):   # Game Pass / Microsoft Store: the automatic detection's words
+        raise LibraryError(stores.GAMEPASS_AR, "gamepass", str(p))
     if not p.is_absolute() or not p.is_dir() or is_reparse(p) or p.parent == p:
         raise LibraryError("هذا ليس مجلداً صالحاً للعبة.", "bad_folder", str(folder))
     if not detect_ok(game, p):
@@ -307,7 +309,7 @@ def locate(game: dict) -> dict | None:
     if f:
         return {"dir": f["dir"], "buildid": "", "source": f["source"]}
     c = chosen_paths().get(game["id"])
-    if c and Path(c).is_dir() and not is_reparse(Path(c)) and detect_ok(game, Path(c)):
+    if c and Path(c).is_dir() and not is_reparse(Path(c)) and not stores.in_protected_store(c) and detect_ok(game, Path(c)):
         return {"dir": Path(c), "buildid": "", "source": "manual"}
     return None
 
