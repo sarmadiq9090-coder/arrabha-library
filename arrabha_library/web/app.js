@@ -5,6 +5,7 @@
 async function load(opts = {}) {
   const q = $("q").value.trim();
   const url = "/api/state?q=" + encodeURIComponent(q) + (opts.refresh ? "&refresh=1" : "");
+  if (opts.refresh) lastFresh = Date.now();
   const s = await api(url);
   if (!s.games) { banners([{cls: "bad", text: s.message_ar || "تعذّر تحميل الصفحة."}]); return; }
   S = s;
@@ -263,6 +264,27 @@ q.addEventListener("input", () => {
 q.addEventListener("keydown", (e) => { if (e.key === "Escape" && q.value) { e.preventDefault(); clearSearch(); } });
 function clearSearch() { q.value = ""; $("qclear").hidden = true; load(); q.focus(); }
 $("qclear").addEventListener("click", clearSearch);
+
+/* ---------------------------------------------------------------- the catalog while the app stays open (2026-12-10)
+   A translation published while the library is open shows up without a restart: a quiet refresh every 30 minutes,
+   and on coming back to the window when the last one is 10+ minutes old. Never during a job, a dialog, a ticked
+   confirm box or while the user is inside a card (a re-render would lose what they were doing). */
+const AUTO_REFRESH_MS = 30 * 60 * 1000;
+const FOCUS_REFRESH_MS = 10 * 60 * 1000;
+let lastFresh = Date.now();
+function autoRefreshOk(minAge) {
+  if (Date.now() - lastFresh < minAge || document.hidden || busyId !== null || $("dlg").open) return false;
+  if (document.querySelector('input[data-act="confirm"]:checked')) return false;
+  const a = document.activeElement;
+  return !(a && a.closest && a.closest(".card"));
+}
+async function autoRefresh(minAge) {
+  if (!autoRefreshOk(minAge)) return;
+  try { await load({refresh: true, quiet: true}); } catch (e) { /* offline: the next turn */ }
+}
+setInterval(() => autoRefresh(AUTO_REFRESH_MS), 60 * 1000);
+addEventListener("focus", () => autoRefresh(FOCUS_REFRESH_MS));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) autoRefresh(FOCUS_REFRESH_MS); });
 
 /* ---------------------------------------------------------------- heartbeat: the app closes ~30 s after the page is gone */
 api("/api/heartbeat", {});

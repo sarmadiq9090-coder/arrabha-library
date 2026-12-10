@@ -48,6 +48,8 @@ function card(g, grid) {
   /* under the picture: the name, one short line, and the buttons. Everything else is in «التفاصيل». */
   const body = el("div", {class: "body"});
   body.append(el("h3", {text: g.name_ar}), el("p", {class: "en ltr", lang: "en", text: g.name_en}));
+  if (g.is_new) body.append(el("p", {class: "newmark"}, el("span", {class: "badge compat-ok", text: "جديد"}),
+    el("span", {class: "small soft", text: " أُضيف منذ زيارتك السابقة"})));
   const facts = el("ul", {class: "facts"});
   if (g.scope) facts.append(el("li", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
   if (g.size) facts.append(el("li", {dir: "rtl", text: mb(g.size)}));
