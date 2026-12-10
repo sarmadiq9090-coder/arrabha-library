@@ -302,6 +302,41 @@ const TESTS2 = {
   },
 };
 
+/* a throwaway publisher key embedded for the run (tools/demo_server.py --publisher-key): cat-mail-co and the app-update notice
+   are signed, the others are not */
+const TESTS_SIGNED = {
+  async "publisher signatures: «غير موقّع» only on unsigned cards, «موقّع من ناشر عرّبها» and «ما الجديد» in the details, axe clean"(p) {
+    const unsigned = p.locator('.card[data-id="click-the-button"] [data-sign="unsigned"]');
+    assert.strictEqual(await unsigned.count(), 1, "the unsigned card has the badge");
+    assert.strictEqual(await unsigned.textContent(), "غير موقّع");
+    assert.match(await unsigned.getAttribute("title"), /لم يُوقَّع هذا التعريب بمفتاح ناشر عرّبها بعد، ويمكنك تثبيته كما من قبل/);
+    assert.strictEqual(await p.locator('.card[data-id="cat-mail-co"] [data-sign]').count(), 0, "the signed card: no badge");
+    assert.strictEqual(await p.locator('.card[data-id="one-million-coins"] [data-sign]').count(), 0, "a page entry: no badge");
+    const bad = await axeCheck(p, "cards with badges");
+    await p.locator('.card[data-id="cat-mail-co"] [data-act="details"]').first().click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    let t = await p.locator("#dlg-body").textContent();
+    assert.match(t, /موقّع من ناشر عرّبها/); assert.match(t, /ما الجديد في هذه النسخة/); assert.match(t, /خط أوضح في الرسائل/);
+    bad.push(...await axeCheck(p, "signed details"));
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    await p.locator('.card[data-id="click-the-button"] [data-act="details"]').first().click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    t = await p.locator("#dlg-body").textContent();
+    assert.match(t, /غير موقّع: لم يُوقَّع هذا التعريب/); assert.doesNotMatch(t, /موقّع من ناشر/);
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    assert.deepStrictEqual(bad, []);
+  },
+};
+const TESTS_SIGNED_UPDATE = {
+  async "a publisher-signed app-update notice offers «ثبّت الآن» (the demo never starts the file)"(p) {
+    await p.locator('#banners [data-act="appupdate"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open && /التحديث جاهز/.test(document.getElementById("dlg-title").textContent),
+      "update ready", 15000);
+    assert.ok((await dlgState(p)).buttons.includes("ثبّت الآن"), JSON.stringify(await dlgState(p)));
+    await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+  },
+};
+
 async function run(tests, extra) {
   const demo = await startDemo(extra);
   const browser = await chromium.launch();
@@ -331,7 +366,9 @@ async function run(tests, extra) {
 
 (async () => {
   const failed = await run(Object.assign({}, TESTS, TESTS_NEW)) + await run(TESTS2, ["--installed", "", "--no-games", "--app-update"])
-    + await run(TESTS_BIG, ["--installed", "", "--many", "1000"]);
+    + await run(TESTS_BIG, ["--installed", "", "--many", "1000"])
+    + await run(TESTS_SIGNED, ["--installed", "click-the-button", "--publisher-key"])
+    + await run(TESTS_SIGNED_UPDATE, ["--installed", "", "--publisher-key", "--app-update"]);
   console.log(failed ? failed + " failed" : "all passed");
   process.exit(failed ? 1 : 0);
 })();

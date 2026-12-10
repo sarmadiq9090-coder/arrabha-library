@@ -103,6 +103,7 @@ section > p{margin:var(--s1) 0 var(--s4)}
 .body h3{font-size:1.15rem;font-weight:700;line-height:1.4}
 .en{margin:-.35rem 0 0;color:var(--soft);font-size:var(--t-small)}
 .newmark{margin:0}
+.signmark{margin:0}
 .facts{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin:0;padding:0;list-style:none;color:var(--soft);font-size:var(--t-small)}
 .rl-list{list-style:none;margin:var(--s1) 0;padding:0;max-height:16rem;overflow:auto}.rl-list label,.rl-reasons label{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:baseline;padding:var(--s1) 0}.rl-list .rl-en{flex-basis:100%;padding-inline-start:1.6rem}.rl-reasons{border:0;margin:var(--s2) 0 0;padding:0}.rl-reasons legend{font-weight:700;padding:0}
 .rating .star{color:var(--warn-ink);margin-inline-end:2px}.rating.big{font-size:1.25rem;font-weight:700;margin:var(--s1) 0}.reasons{margin:0 0 var(--s2);padding-inline-start:var(--s5)}

@@ -50,6 +50,8 @@ function card(g, grid) {
   body.append(el("h3", {text: g.name_ar}), el("p", {class: "en ltr", lang: "en", text: g.name_en}));
   if (g.is_new) body.append(el("p", {class: "newmark"}, el("span", {class: "badge compat-ok", text: "جديد"}),
     el("span", {class: "small soft", text: " أُضيف منذ زيارتك السابقة"})));
+  /* «غير موقّع»: only when the app embeds a publisher key (the catalog then says signed true / false; no key: no field) */
+  if (g.signed === false) body.append(el("p", {class: "signmark"}, el("span", {class: "badge", "data-sign": "unsigned", title: UNSIGNED_WHY, text: "غير موقّع"})));
   const facts = el("ul", {class: "facts"});
   if (g.scope) facts.append(el("li", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
   if (g.size) facts.append(el("li", {dir: "rtl", text: mb(g.size)}));
@@ -252,6 +254,8 @@ async function updateOne(g, st, confirmed) {
   if (ok) runJob("/api/update", g, {confirm_build: confirmed()});
 }
 
+const UNSIGNED_WHY = "لم يُوقَّع هذا التعريب بمفتاح ناشر عرّبها بعد، ويمكنك تثبيته كما من قبل.";
+
 /* «التفاصيل»: the game's status screen (state, version, date, update, checks, every action in one place) + notes */
 function detailsDialog(g, st) {
   const out = [];
@@ -276,11 +280,8 @@ function detailsDialog(g, st) {
     out.push(el("p", {text: st.gamepass_why_ar}));
     out.push(el("dl", {class: "kv"}, el("dt", {text: "مجلد نسخة Game Pass"}), el("dd", {}, el("bdi", {dir: "ltr", text: st.gamepass_dir}))));
   }
-  if (st.update_available && (g.changes_ar || []).length) {
-    const ul = el("ul", {class: "changes"});
-    for (const c of g.changes_ar) ul.append(el("li", {text: c}));
-    out.push(el("h3", {text: "ما الجديد في النسخة " + (g.version || "")}), ul);
-  }
+  const whatsNew = () => { const ul = el("ul", {class: "changes"}); for (const c of g.changes_ar) ul.append(el("li", {text: c})); return ul; };
+  if (st.update_available && (g.changes_ar || []).length) out.push(el("h3", {text: "ما الجديد في النسخة " + (g.version || "")}), whatsNew());
   const acts = actionsFor(g, st, () => CONFIRMED.has(g.id));
   const all = [acts.primary, ...acts.more].filter((x) => x && !x.hidden && !x.disabled && !(x.needsConfirm && !CONFIRMED.has(g.id)));
   if (all.length && busyId === null) {
@@ -311,6 +312,10 @@ function detailsDialog(g, st) {
     for (const [k, v, dir] of facts) dl.append(el("dt", {text: k}), el("dd", {}, el("bdi", {dir: dir || null, text: v})));
     out.push(dl);
   }
+  if (g.signed === true) out.push(el("p", {class: "signline small", "data-sign": "signed", text: "موقّع من ناشر عرّبها"}));
+  else if (g.signed === false) out.push(el("p", {class: "signline small soft", "data-sign": "unsigned"}, el("strong", {text: "غير موقّع: "}), document.createTextNode(UNSIGNED_WHY)));
+  /* «ما الجديد» of this version (catalog changes_ar), also when no update is waiting (then it is shown above, before the buttons) */
+  if (!st.update_available && (g.changes_ar || []).length) out.push(el("h3", {text: "ما الجديد في هذه النسخة"}), whatsNew());
   if (g.enable_ar) out.push(el("div", {class: "enable"}, el("strong", {text: "لتظهر العربية داخل اللعبة"}), el("p", {text: g.enable_ar})));
   if (g.note_ar) out.push(el("p", {text: g.note_ar}));
   if (g.toggle_hint) out.push(el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")));

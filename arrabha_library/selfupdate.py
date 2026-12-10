@@ -1,6 +1,7 @@
 """The app's own update, from the catalog's "library" notice (docs/catalog.md): download the installer into the data
-folder (``app-update/``), check its size and sha256, then either start it (only when the catalog is signed: the
-sha256 then comes from the owner's key, not from the host alone) or open its folder for the user to start it.
+folder (``app-update/``), check its size and sha256, then either start it (only when the notice carries a valid
+publisher signature, ``catalog.library_notice`` -> ``signed``: its download, size and sha256 then come from the
+owner's key, not from the host alone) or open its folder for the user to start it.
 The installer is started only by an explicit press, and the app closes itself right after."""
 from __future__ import annotations
 
@@ -28,9 +29,10 @@ def target(lib: dict) -> Path:
     return folder() / f"ArrabhaLibrary-Setup-{v}.exe"
 
 
-def can_run() -> bool:
-    """Start the installer for the user only when the catalog (and so the sha256) is signed."""
-    return catalog.signature_required()
+def can_run(lib: dict | None) -> bool:
+    """Start the installer for the user only when the notice (and so its download, size and sha256) is signed by the
+    publisher key the app embeds (``catalog.PUBLISHER_PUBKEYS``); an unsigned notice: the user starts the file."""
+    return bool(lib and lib.get("signed") is True)
 
 
 def _need(lib: dict | None) -> dict:
@@ -65,17 +67,17 @@ def download(lib: dict | None) -> dict:
         if not ready(lib):
             dst.unlink(missing_ok=True)
             raise LibraryError(BAD_AR, "sha256")
-    return {"ok": True, "app_update": True, "can_run": can_run(), "path": str(dst),
+    return {"ok": True, "app_update": True, "can_run": can_run(lib), "path": str(dst),
             "message_ar": "نزّلنا الإصدار " + lib["version"] + " وتحققنا من بصمته."}
 
 
 def start_installer(path: Path) -> None:
     """Patched in tests. Only ever the checked installer in app-update/."""
-    os.startfile(str(path))  # noqa: S606 - a file whose sha256 the signed catalog gave, after an explicit press
+    os.startfile(str(path))  # noqa: S606 - a file whose sha256 the signed notice gave, after an explicit press
 
 
 def run(lib: dict | None, open_folder) -> dict:
-    """Start the checked installer (signed catalog), else open its folder. Checked again right before."""
+    """Start the checked installer (signed notice), else open its folder. Checked again right before."""
     lib = _need(lib)
     if jobs.busy() is not None:
         raise LibraryError("عملية جارية الآن. انتظر حتى تنتهي.", "busy")
@@ -85,7 +87,7 @@ def run(lib: dict | None, open_folder) -> dict:
     if not ready(lib):
         p.unlink(missing_ok=True)
         raise LibraryError(BAD_AR, "sha256")
-    if can_run():
+    if can_run(lib):
         start_installer(p)
         log.info("app update %s started", lib["version"])
         return {"ok": True, "started": True}

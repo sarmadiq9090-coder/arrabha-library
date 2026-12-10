@@ -218,7 +218,7 @@ def _card(g: dict, rated: dict | None = None) -> dict:
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
                                  "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
-                                 "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar")}
+                                 "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar", "signed")}
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
     if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
         j = installer.load_journal(g["id"]) or {}
