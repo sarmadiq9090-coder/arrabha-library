@@ -54,6 +54,8 @@ function card(g, grid) {
   if (g.scope) facts.append(el("li", {text: g.scope === "full" ? "تعريب كامل" : "القوائم فقط"}));
   if (g.size) facts.append(el("li", {dir: "rtl", text: mb(g.size)}));
   if (typeof g.downloads === "number") facts.append(el("li", {text: "نُزّل " + g.downloads.toLocaleString("en") + " مرة"}));
+  const rt = ratingFact(g);
+  if (rt) facts.append(rt);
   if (st.state === "installed" && st.update_available) facts.append(el("li", {text: "نسخة جديدة: " + (g.version || "")}));
   if (facts.childNodes.length) body.append(facts);
   const cp = compatLine(g, st);
@@ -115,6 +117,42 @@ function card(g, grid) {
   li.append(body);
   if (busyId !== null) for (const b of li.querySelectorAll(".actions button")) b.disabled = true;
   return li;
+}
+
+/* «★ 4.3 (12 تقييماً)»: the players' ratings from the site (data/ratings.json), only when there are enough of them */
+const REASON_AR = {great: "ممتازة", errors: "أخطاء في الترجمة", font: "الخط غير واضح", clipped: "نص مقطوع أو خارج مكانه",
+  english: "كلمات بقيت بالإنجليزية", update: "لا تعمل بعد تحديث اللعبة"};
+function ratingCount(n) { return n + " " + (n >= 3 && n <= 10 ? "تقييمات" : "تقييماً"); }
+function ratingFact(g) {
+  const r = g.rating;
+  if (!r || typeof r.average !== "number" || typeof r.count !== "number" || r.count < 3) return null;
+  const avg = r.average.toFixed(1);
+  return el("li", {class: "rating", "aria-label": "تقييم اللاعبين " + avg + " من 5، من " + ratingCount(r.count)},
+    el("span", {class: "star", "aria-hidden": "true", text: "★"}), el("bdi", {dir: "ltr", "aria-hidden": "true", text: avg}),
+    el("span", {"aria-hidden": "true", text: " (" + ratingCount(r.count) + ")"}));
+}
+function ratingBlock(g) {
+  const r = g.rating;
+  const box = [el("h3", {text: "تقييم اللاعبين"})];
+  if (r && typeof r.average === "number" && r.count >= 3) {
+    box.push(el("p", {class: "rating big", "aria-label": "المعدّل " + r.average.toFixed(1) + " من 5، من " + ratingCount(r.count)},
+      el("span", {class: "star", "aria-hidden": "true", text: "★"}), el("bdi", {dir: "ltr", "aria-hidden": "true", text: r.average.toFixed(1)}),
+      el("span", {"aria-hidden": "true", text: " من 5 · " + ratingCount(r.count)})));
+    const rs = Object.entries(r.reasons || {}).filter(([c, n]) => REASON_AR[c] && n > 0).sort((a, b) => b[1] - a[1]);
+    if (rs.length) {
+      const ul = el("ul", {class: "reasons"});
+      for (const [c, n] of rs) ul.append(el("li", {text: REASON_AR[c] + ": " + n}));
+      box.push(ul);
+    }
+  } else box.push(el("p", {class: "small soft", text: "لا تقييمات كافية بعد. تظهر الأرقام حين يقيّم التعريبَ ثلاثة لاعبين على الأقل."}));
+  box.push(el("p", {class: "small soft", text: "التقييمات مجهولة وتقريبية: لا نعرف من قيّم، وقد يقيّم الشخص نفسه أكثر من مرة."}));
+  return box;
+}
+async function rateOne(g) {
+  const r = await api("/api/rate", {id: g.id});
+  if (!r.ok) { okOrToast(r); return; }
+  toast("فتحنا صفحة التقييم في المتصفح. اختر النجوم والسبب ثم اضغط «أرسل التقييم». التقييم مجهول وتقريبي.");
+  load({quiet: true});
 }
 
 /* the version check, in one line on the card: matches / not tested on your version / unknown */
@@ -202,6 +240,7 @@ function detailsDialog(g, st) {
       onclick: () => { $("dlg").close(); x.run(); }})));
     out.push(row);
   }
+  if (g.rating || g.can_rate) out.push(...ratingBlock(g));
   out.push(el("h3", {text: "عن التعريب"}));
   const n0 = out.length;
   const facts = [];
@@ -260,6 +299,7 @@ function actionsFor(g, st, confirmed) {
   const enable = {text: "فعّل", run: () => runJob("/api/enable", g)};
   const play = {text: "العب", run: () => api("/api/play", {id: g.id}).then(okOrToast)};
   const choose = {text: "حدّد مجلد اللعبة", run: () => chooseFolder(g)};
+  const rate = {text: g.rated ? "غيّر تقييمك" : "قيّم هذا التعريب", act: "rate", hidden: !g.can_rate, run: () => rateOne(g)};
   let primary = null;
   switch (st.state) {
     case "no_game":                       // not on this PC: get the game first; «حدّد مجلد اللعبة» when it is elsewhere
@@ -286,14 +326,14 @@ function actionsFor(g, st, confirmed) {
       more.push(st.previous_version
         ? {text: "ارجع للنسخة السابقة (" + st.previous_version + ")", act: "rollback", run: () => rollbackVersion(g, st)}
         : {text: "ارجع للنسخة السابقة", act: "rollback", disabled: "لا توجد نسخة سابقة محفوظة"});
-      more.push(report, page, remove);
+      more.push(rate, report, page, remove);
       break;
     case "disabled":
-      primary = enable; more.push(page, remove);
+      primary = enable; more.push(rate, page, remove);
       break;
     case "playing_english":
       primary = {text: "فعّل التعريب الآن", act: "enable", run: () => runJob("/api/enable", g)};
-      more.push(page);
+      more.push(rate, page);
       break;
     case "hand_installed":
       primary = {text: "تبنَّ التعريب", run: () => adoptOne(g)};
@@ -305,11 +345,11 @@ function actionsFor(g, st, confirmed) {
       break;
     case "reverted":
       primary = {text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: false})};
-      more.push(verify, page, remove);
+      more.push(verify, rate, page, remove);
       break;
     case "game_updated":
       primary = remove;
-      more.push({text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, page);
+      more.push({text: "أعد تثبيت التعريب", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, rate, page);
       break;
     default:
       more.push(page);

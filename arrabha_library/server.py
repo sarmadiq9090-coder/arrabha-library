@@ -29,6 +29,7 @@ from . import (
     jobs,
     news,
     popular,
+    ratings,
     selfupdate,
     settings,
     storage,
@@ -53,6 +54,7 @@ class State:
         self.cat: dict | None = None
         self.status: dict[str, dict] = {}
         self.counts: dict[str, int] = {}
+        self.ratings: dict[str, dict] = {}            # «★ 4.3 (12)»: the site's ratings.json, cached; empty = hidden
         self.recovered: list[dict] = []
         self.whats_new: list[dict] | None = None      # computed once per run, against the last open
         self.baseline: dict | None = None             # the versions seen at the last visit (before this run)
@@ -79,6 +81,8 @@ class State:
                 self.cat = cat
                 self.status.clear()
             threading.Thread(target=self._counts, args=(list(cat["games"]),), daemon=True).start()
+            if WARM_RATINGS:
+                threading.Thread(target=self._ratings, daemon=True).start()
             if WARM_COVERS:
                 threading.Thread(target=covers.warm, args=(list(cat["games"]),), daemon=True).start()
             return cat
@@ -89,6 +93,11 @@ class State:
                 n = counts.count(g["zip_url"])
                 if n is not None:
                     self.counts[g["id"]] = n
+
+    def _ratings(self):
+        if not self.ratings:
+            self.ratings = ratings.cached()          # the last good copy first, then the network (at most hourly)
+        self.ratings = ratings.load()
 
     def games(self) -> list[dict]:
         """The catalog's games, plus installed translations the catalog does not list (offline, or removed from
@@ -125,6 +134,7 @@ class State:
 
 STATE = State()
 WARM_COVERS = True                       # tests turn the background picture fetch off
+WARM_RATINGS = True                      # tests turn the background ratings fetch off
 INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
 QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
 DOWNLOADED: dict[str, str] = {}          # gid -> the path of its last saved zip («افتح المجلد» on the card)
@@ -199,7 +209,10 @@ def _from_journal(j: dict) -> dict:
             "tested_builds": [], "offline": True}
 
 
-def _card(g: dict) -> dict:
+RATEABLE = ("installed", "disabled", "playing_english", "reverted", "game_updated")
+
+
+def _card(g: dict, rated: dict | None = None) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
@@ -215,6 +228,13 @@ def _card(g: dict) -> dict:
     out["is_new"] = any(x["id"] == g["id"] and x["kind"] == "new" for x in STATE.whats_new or [])   # «جديد»
     if g["id"] in STATE.counts:
         out["downloads"] = STATE.counts[g["id"]]
+    r = STATE.ratings.get(g["id"])
+    if r:
+        out["rating"] = r
+    iv = str(s.get("installed_version") or "")
+    if s.get("state") in RATEABLE and ratings.VERSION_RE.match(iv):   # «قيّم هذا التعريب» / «غيّر تقييمك»
+        out["can_rate"] = True
+        out["rated"] = (rated if rated is not None else ratings.rated()).get(g["id"]) == iv
     return out
 
 
@@ -230,6 +250,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
     if STATE.app_news is None:
         STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]
+    rated = ratings.rated()
     bad = installer.corrupt_journals()
     j = jobs.busy()
     return {"version": VERSION, "query": q,
@@ -243,7 +264,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "news": news.pending(),
             "app_news": STATE.app_news,
             "job": j.view() if j else None,
-            "games": [_card(g) for g in games]}
+            "games": [_card(g, rated) for g in games]}
 
 
 def app_news() -> list[dict]:
@@ -588,6 +609,18 @@ def api_post(path: str, body: dict) -> dict:
         if body.get("open") is True:
             open_external(url)
         return {"ok": True, "url": url}
+    if path == "/api/rate":                             # «قيّم هذا التعريب»: the site's rating page; the app sends nothing
+        g = STATE.game(gid)
+        jr = installer.load_journal(gid) or {}
+        st = installer.status(g)
+        ver = str(jr.get("version") or "")
+        if st.get("state") not in RATEABLE or not ver:
+            raise LibraryError("ثبّت التعريب أولاً، ثم قيّمه.", "not_installed")
+        url = ratings.rate_url(g["id"], ver)
+        open_external(url)
+        ratings.remember(g["id"], ver)
+        STATE.invalidate()
+        return {"ok": True, "url": url, "version": ver}
     if path == "/api/heartbeat":
         return {"ok": True}
     if path == "/api/bye":

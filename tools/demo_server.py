@@ -139,7 +139,7 @@ def main() -> int:
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
                       ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"),
                       ARRABHA_XBOX_DIRS=str(Path(a.dir) / "xbox"))
-    from arrabha_library import catalog, installer, jobs, net, popular, server, steam
+    from arrabha_library import catalog, installer, jobs, net, popular, ratings, server, steam
     server.WARM_COVERS = False           # demo only: no picture fetch in the background
     if not hasattr(os, "startfile"):     # demo only, off Windows: say what would open instead of failing
         server.open_external = lambda target: print(f"demo: would open {target}", flush=True)
@@ -148,6 +148,11 @@ def main() -> int:
         {"name": "Cat Mail Co.", "count": 4, "latest": "2026-12-01"},
         {"name": "Hades II", "count": 2, "latest": "2026-11-20"}]})
     popular.load = lambda refresh=False, now=None: dict(fake_list, offline=False)
+    fake_ratings = ratings.clean({"games": {                         # demo only: the ratings are not fetched
+        "click-the-button": {"count": 12, "average": 4.3, "reasons": {"great": 8, "font": 3, "english": 1}},
+        "cat-mail-co": {"count": 2, "average": 5}}})                   # under 3: hidden, as in the app
+    ratings.load = lambda now=None: fake_ratings
+    ratings.cached = lambda: fake_ratings
     if a.app_update:                     # demo only: the "download" of the installer is local
         def fake_fetch(url, dest, cap, sha256):
             for i in range(1, 11):

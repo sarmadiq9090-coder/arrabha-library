@@ -146,6 +146,25 @@ const TESTS = {
     const t = await p.locator('.card[data-id="sardoinky"] .result').first().textContent();
     assert.match(t, /Game Pass/);
   },
+  async "ratings: stars on the card, the players' reasons in the details, «قيّم هذا التعريب» only on an installed translation"(p) {
+    const card = p.locator('.card[data-id="click-the-button"]').first();
+    const fact = await card.locator(".facts .rating").getAttribute("aria-label");
+    assert.match(fact, /4\.3 من 5، من 12 تقييماً/);
+    assert.strictEqual(await p.locator('.card[data-id="cat-mail-co"] .facts .rating').count(), 0, "fewer than 3 ratings: hidden");
+    await card.locator('[data-act="more"]').click();
+    assert.strictEqual(await card.locator(".menu button", {hasText: "قيّم هذا التعريب"}).count(), 1);
+    await p.keyboard.press("Escape");
+    const other = p.locator('.card[data-id="prison-architect"]').first();
+    await other.locator('[data-act="more"]').click();
+    assert.strictEqual(await other.locator(".menu button", {hasText: "قيّم"}).count(), 0, "not installed: no rating button");
+    await p.keyboard.press("Escape");
+    await card.locator('[data-act="details"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    const t = await p.locator("#dlg-body").textContent();
+    assert.match(t, /تقييم اللاعبين/); assert.match(t, /ممتازة: 8/); assert.match(t, /مجهولة وتقريبية/);
+    assert.ok(await p.locator("#dlg-body button", {hasText: "قيّم هذا التعريب"}).count(), "the button in the details too");
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+  },
   async "download only shows the numbered manual steps"(p) {
     const card = p.locator('.card[data-id="prison-architect"]').first();
     await card.locator('[data-act="more"]').click();

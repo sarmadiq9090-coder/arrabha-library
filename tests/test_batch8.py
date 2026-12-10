@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from arrabha_library import installer, stores
+from arrabha_library import installer, popular, ratings, server, settings, stores
 from arrabha_library.common import LibraryError
 from fixtures import LibCase
 
@@ -110,3 +110,93 @@ class ReleaseWorkflowPins(unittest.TestCase):
                       r'ftp/python/\1/python-\1-embed-amd64\.zip"', src)
         self.assertTrue(m, "embeddable Python pinned by version, sha256 and python.org URL")
         self.assertEqual(m.group(1), "3.12.10")
+
+
+class PopularNamesRechecked(unittest.TestCase):
+    def test_unsafe_names_never_shown(self):
+        bad = ["@rate|cat-mail-co|1|5|great", "me@mail.com", "see www.x.com", "x.ru game", "https://t.me/x", "@handle",
+               "game @someone", "call 07701234567", "+964 770 123 4567", "a\u202eb game", "zero\u200bwidth", "x", "12345",
+               "!!!", "", None, 5, "y" * 81]
+        good = ["Hades II", "GTA ٥", "Half-Life 2", "2064: Read Only Memories", "الأسطورة", "Mr. Sun", "Fallout 76"]
+        data = {"updated": "2026-12-01", "requests": [{"name": n, "count": 3, "latest": "2026-12-01"} for n in bad + good]}
+        self.assertEqual([r["name"] for r in popular.clean(data)["requests"]], sorted(good))
+        for n in bad:
+            self.assertEqual(popular.safe_name(n), "", repr(n))
+        self.assertEqual(popular.safe_name("  Hades   II "), "Hades II")
+
+
+SUMMARY = {"updated": "2026-12-09", "min_count": 3, "reasons": list(ratings.REASONS), "games": {
+    "fake-game": {"count": 12, "average": 4.26, "reasons": {"great": 8, "errors": 0, "font": 3, "clipped": 0, "english": 1,
+                                                             "update": 0}, "versions": {"1.0": {"count": 12, "average": 4.3}}},
+    "two-only": {"count": 2, "average": 5, "reasons": {"great": 2}},
+    "Bad Id": {"count": 9, "average": 3}, "high": {"count": 5, "average": 6}, "neg": {"count": 5, "average": 4,
+                                                                                         "reasons": {"great": -1, "font": 99}},
+    "boolish": {"count": True, "average": 4}}}
+
+
+class Ratings(LibCase):
+    def setUp(self):
+        super().setUp()
+        ratings._MEM.update(t=0.0, ok=False, data=None)
+        server.STATE.__init__()
+
+    def test_clean_strict(self):
+        c = ratings.clean(SUMMARY)
+        self.assertEqual(set(c), {"fake-game", "neg"})
+        self.assertEqual(c["fake-game"], {"count": 12, "average": 4.3, "reasons": {"great": 8, "errors": 0, "font": 3,
+                                                                                    "clipped": 0, "english": 1, "update": 0}})
+        self.assertEqual(c["neg"]["reasons"], {})            # out-of-range counts dropped, the rating kept
+        for junk in (None, [], {"games": []}, {"games": {"x": "y"}}):
+            self.assertEqual(ratings.clean(junk), {})
+
+    def test_load_cached_hourly_then_offline_copy(self):
+        body = json.dumps(SUMMARY).encode()
+        with mock.patch.object(ratings.net, "fetch_bytes", return_value=body) as fb:
+            self.assertIn("fake-game", ratings.load(now=1000))
+            ratings.load(now=1500)
+            self.assertEqual(fb.call_count, 1)
+            self.assertEqual(fb.call_args[0][0], "https://fastkiwi.app/data/ratings.json")
+        ratings._MEM.update(t=0.0, ok=False, data=None)
+        with mock.patch.object(ratings.net, "fetch_bytes", side_effect=LibraryError("x", "network")):
+            self.assertIn("fake-game", ratings.load(now=9000))       # the disk copy
+        (installer.home() / "ratings-cache.json").unlink()
+        ratings._MEM.update(t=0.0, ok=False, data=None)
+        with mock.patch.object(ratings.net, "fetch_bytes", return_value=b"<html>not json"):
+            self.assertEqual(ratings.load(now=9000), {})              # hidden, never an error
+
+    def test_card_shows_rating_and_rate_button_only_when_installed(self):
+        server.STATE.ratings = ratings.clean(SUMMARY)
+        card = server.api_state()["games"][0]
+        self.assertEqual(card["rating"]["count"], 12)
+        self.assertNotIn("can_rate", card)                             # not installed: no «قيّم هذا التعريب»
+        installer.install(self.game())
+        server.STATE.invalidate()
+        card = server.api_state()["games"][0]
+        self.assertTrue(card["can_rate"])
+        self.assertFalse(card["rated"])
+        opened = []
+        with mock.patch.object(server, "open_external", side_effect=opened.append):
+            r = server.api_post("/api/rate", {"id": "fake-game"})
+        self.assertEqual(opened, ["https://fastkiwi.app/ar/games/rate/?id=fake-game&v=1.0"])
+        self.assertEqual(r["url"], opened[0])
+        self.assertEqual(settings.load()["rated"], {"fake-game": "1.0"})
+        self.assertTrue(server.api_state()["games"][0]["rated"])          # «غيّر تقييمك»
+        server.STATE.ratings = {}
+        self.assertNotIn("rating", server.api_state()["games"][0])          # no ratings.json yet: hidden
+
+    def test_rate_refused_when_not_installed_or_unsafe(self):
+        with mock.patch.object(server, "open_external", side_effect=AssertionError("opened")):
+            with self.assertRaises(LibraryError) as c:
+                server.api_post("/api/rate", {"id": "fake-game"})
+            self.assertEqual(c.exception.code, "not_installed")
+        for gid, ver in (("fake-game", "1.0|5|great"), ("fake-game", "9" * 17), ("Bad", "1"), ("fake-game", "")):
+            with self.assertRaises(LibraryError):
+                ratings.rate_url(gid, ver)
+        self.assertEqual(ratings.rate_url("a-b", "1.02"), "https://fastkiwi.app/ar/games/rate/?id=a-b&v=1.02")
+
+    def test_rated_memory_is_capped(self):
+        for i in range(ratings.MAX_RATED + 5):
+            ratings.remember(f"g{i}", "1")
+        r = ratings.rated()
+        self.assertEqual(len(r), ratings.MAX_RATED)
+        self.assertIn(f"g{ratings.MAX_RATED + 4}", r)
