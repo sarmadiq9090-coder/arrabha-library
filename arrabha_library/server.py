@@ -147,7 +147,8 @@ def open_external(target: str) -> None:
     """A link or steam:// URI through Windows' own handler (the default browser / the Steam client). Patched in
     tests. Never an executable path."""
     os.startfile(target)  # noqa: S606 - only https://, steam://rungameid/<digits>, windowsdefender://threat/ and
-    # the folder of the diagnostics file just saved, the download folder and a game folder reach here
+    # the folder of the diagnostics file just saved, the download folder, a game folder and steam://store/<digits>
+    # reach here
 
 
 def pick_folder(title: str) -> str:
@@ -181,8 +182,11 @@ def _card(g: dict) -> dict:
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
                                  "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
-                                 "zip_url", "sha256", "offline")}
+                                 "zip_url", "sha256", "offline", "changes_ar", "appid")}
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
+    if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
+        j = installer.load_journal(g["id"]) or {}
+        out["changed_at"] = str(j.get("time", ""))[:16].replace("T", " ")   # the last install / update / toggle
     out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
@@ -268,6 +272,29 @@ def precheck(g: dict) -> dict:
     return {"ok": True, "ready": all(c["ok"] is not False for c in checks), "checks": checks}
 
 
+def update_all(games: list[dict]) -> dict:
+    """«حدّث كل التعريبات»: every installed translation with an update whose new version was tested on the game's
+    build (an untested one is skipped: update it from its card after the confirm), one after the other; stops at
+    the first failure. The previous version stays kept for «ارجع للنسخة السابقة». {ok, results, skipped}."""
+    results, skipped = [], []
+    for g in games:
+        if g.get("install") != "copy":
+            continue
+        st = installer.status(g)
+        if st.get("state") != "installed" or not st.get("update_available"):
+            continue
+        if st.get("update_build_differs"):
+            skipped.append({"id": g["id"], "message_ar": f"{g['name_ar']}: التحديث لم يُختبر على إصدار لعبتك، حدّثه من بطاقته بعد التأكيد."})
+            continue
+        try:
+            r = installer.update(g)
+            results.append({"id": g["id"], "ok": True, "message_ar": f"{g['name_ar']}: {r.get('message_ar', 'تمّ.')}"})
+        except LibraryError as e:
+            results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {e.ar}"})
+            return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
+    return {"ok": True, "stopped": False, "results": results, "skipped": skipped}
+
+
 def _job(kind: str, gid: str, fn) -> dict:
     def run():
         try:
@@ -336,6 +363,18 @@ def api_post(path: str, body: dict) -> dict:
         r = installer.set_folder(g, folder)
         STATE.invalidate()
         return r
+    if path == "/api/store-page":                       # a game not on this PC: its Steam store page
+        g = STATE.game(gid)
+        if g.get("store") != "steam" or not re.fullmatch(r"[0-9]{1,10}", str(g.get("appid", ""))):
+            raise LibraryError("هذه اللعبة ليست من Steam.", "no_store")
+        try:
+            open_external(f"steam://store/{g['appid']}")          # the Steam client, when it is installed
+        except OSError:
+            open_external(f"https://store.steampowered.com/app/{g['appid']}/")
+        return {"ok": True}
+    if path == "/api/update-all":
+        games = [g for g in STATE.catalog()["games"] if catalog.matches(g, "")]
+        return _job("update-all", "", lambda: update_all(games))
     if path == "/api/install-all":
         games = [g for g in STATE.catalog()["games"] if catalog.matches(g, "")]
         return _job("install-all", "", lambda: installer.install_all(games))
@@ -450,12 +489,27 @@ def api_post(path: str, body: dict) -> dict:
     raise LibraryError("طلب غير معروف.", "not_found")
 
 
+SLOW_S = 10.0
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ArrabhaLibrary"
     timeout = 120
 
     def log_message(self, fmt, *args):
         pass
+
+    def handle_one_request(self):
+        """Every request is timed: one that takes over 10 s is written to the log (and so to the diagnostics
+        file), with what it was, so a «the app froze» report says where."""
+        t0 = time.monotonic()
+        try:
+            super().handle_one_request()
+        finally:
+            dt = time.monotonic() - t0
+            path = (getattr(self, "path", "") or "").split("?", 1)[0]
+            if dt > SLOW_S and path:
+                log.warning("slow request: %s %s took %.1f s", getattr(self, "command", ""), path[:80], dt)
 
     def _host_ok(self) -> bool:
         port = self.server.server_address[1]

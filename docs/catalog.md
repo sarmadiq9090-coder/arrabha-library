@@ -40,6 +40,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `toggle_hint` | bool | no | shows «اضغط Alt+T للتبديل بين العربية والإنجليزية» |
 | `tested_builds` | array | no | Steam build ids (digit strings) the translation was tested on. When present it replaces the `build_id` comparison: the card shows «متوافق مع نسختك» on a match, «غير مجرَّب على نسختك» on a mismatch (install then needs the confirm), «نسخة اللعبة غير معروفة» without an appmanifest. A Steam `copy` entry needs `build_id` or `tested_builds`. |
 | `known_issues_ar` | array | no | up to 20 short strings (≤ 300 chars), shown in a collapsible «مشاكل معروفة» |
+| `changes_ar` | array | no | up to 20 short strings (≤ 300 chars): what changed in this translation `version`. Shown before «حدّث» and in the game's status window. |
 | `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
 

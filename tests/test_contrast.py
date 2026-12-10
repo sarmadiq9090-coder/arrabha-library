@@ -7,7 +7,8 @@ CSS = (Path(__file__).resolve().parent.parent / "arrabha_library" / "web" / "sty
 PAIRS = [("ink", "paper"), ("ink", "card"), ("soft", "paper"), ("soft", "card"), ("on-forest", "forest"),
          ("accent-text", "paper"), ("accent-text", "card"), ("on-lime", "lime"), ("on-sun", "sun"),
          ("on-rose", "rose"), ("on-mist", "mist"), ("bad", "card"), ("ink", "bad-bg"), ("ink", "ok-bg"),
-         ("cover-ink", "cover-a"), ("cover-ink", "cover-b"), ("card", "bad"), ("soft", "mist")]
+         ("cover-ink", "cover-a"), ("cover-ink", "cover-b"), ("card", "bad"), ("soft", "mist"),
+         ("warn-ink", "card"), ("warn-ink", "paper"), ("bad", "paper")]
 
 
 def tokens(block: str) -> dict:

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from fixtures import APPID, LibCase
+from fixtures import APPID, V2, LibCase
 from test_batch2 import JPEG, FakeResp
 
 from arrabha_library import common, covers, installer, jobs, net, server
@@ -158,3 +158,67 @@ class StalledCancel(LibCase):
                 time.sleep(0.02)
         self.assertLess(time.monotonic() - t0, 3)
         self.assertEqual(job.result["code"], "cancelled", job.result)
+
+
+class UpdateAll(LibCase):
+    def test_updates_tested_and_skips_untested(self):
+        installer.install(self.game())
+        self.games[0] = self.entry("fake-game", APPID, "100", "pkg2.zip", V2, version="2.0",
+                                   changes_ar=["تصحيح نصوص القائمة."])
+        self.write_catalog()
+        g = self.game()
+        self.assertEqual(g["changes_ar"], ["تصحيح نصوص القائمة."])
+        r = server.update_all([g])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual([x["id"] for x in r["results"]], ["fake-game"])
+        self.assertEqual(installer.load_journal("fake-game")["version"], "2.0")
+        self.assertEqual(server.update_all([self.game()])["results"], [])          # nothing left to update
+
+    def test_untested_update_is_left_for_the_card(self):
+        installer.install(self.game())
+        self.games[0] = self.entry("fake-game", APPID, "200", "pkg2.zip", V2, version="2.0")
+        self.write_catalog()
+        r = server.update_all([self.game()])
+        self.assertEqual(r["results"], [])
+        self.assertEqual(len(r["skipped"]), 1)
+        self.assertEqual(installer.load_journal("fake-game")["version"], "1.0")
+
+    def test_bad_changes_refused(self):
+        self.games[0]["changes_ar"] = "not a list"
+        self.write_catalog()
+        from arrabha_library import catalog
+        cat = catalog.load()
+        self.assertEqual(cat["games"], [])
+        self.assertIn("changes_ar", cat["skipped"][0]["reason"])
+
+
+class StorePage(LibCase):
+    def test_steam_store_then_https_fallback(self):
+        opened = []
+
+        def opener(t):
+            opened.append(t)
+            if t.startswith("steam://"):
+                raise OSError("no handler")
+        server.STATE.cat = None
+        with mock.patch.object(server, "open_external", side_effect=opener):
+            self.assertTrue(server.api_post("/api/store-page", {"id": "fake-game"})["ok"])
+        self.assertEqual(opened, [f"steam://store/{APPID}", f"https://store.steampowered.com/app/{APPID}/"])
+
+
+class SlowRequestLog(LibCase):
+    def test_slow_request_is_logged(self):
+        import urllib.request
+        httpd = server.make_server(0)
+        port = httpd.server_address[1]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(server, "SLOW_S", -1.0), self.assertLogs("arrabha_library", "WARNING") as cm:
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/ping",
+                                             headers={server.TOKEN_HEADER: server.TOKEN})
+                urllib.request.urlopen(req, timeout=5).read()
+                time.sleep(0.2)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertTrue(any("slow request: GET /api/ping" in x for x in cm.output), cm.output)

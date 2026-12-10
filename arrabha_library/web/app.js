@@ -218,9 +218,20 @@ function render() {
   $("installall-why").hidden = !!s.query || (busyId === null && ready);
   $("installall-why").textContent = busyId !== null ? "انتظر حتى تنتهي العملية الجارية" : "لا توجد لعبة جاهزة للتثبيت الآن";
   $("restoreall").disabled = busyId !== null;
+  const ups = s.games.filter((g) => g.status && g.status.update_available).length;
+  $("updateall").hidden = !ups || !!s.query;
+  $("updateall").textContent = "حدّث كل التعريبات (" + ups + ")";
+  $("updateall").disabled = busyId !== null;
 
   const empty = $("empty");
   empty.hidden = s.games.length > 0;
+  if (s.games.length && !view.length) {
+    empty.hidden = false;
+    $("all").hidden = false;
+    empty.replaceChildren(el("h3", {text: "لا تعريبات تطابق هذا الاختيار"}),
+      el("p", {}, el("button", {type: "button", class: "secondary", text: "اعرض الكل", onclick: () => {
+        $("show").value = ""; $("scope").value = ""; render(); }})));
+  }
   if (!s.games.length) {
     const link = el("button", {type: "button", class: "secondary", text: "اطلب تعريب لعبة", onclick: () => requestGame(s.query)});
     empty.replaceChildren(...(s.query
@@ -241,9 +252,17 @@ function sourceInfo(g) {
     [{text: "حسناً", value: true, cls: "primary"}]);
 }
 
+const INSTALLED = ["installed", "disabled", "game_updated", "reverted", "playing_english"];
 function sortFilter(games) {
-  const scope = $("scope").value, by = $("sort").value;
-  const list = games.filter((g) => !scope || g.scope === scope);
+  const scope = $("scope").value, by = $("sort").value, show = $("show").value;
+  const recent = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
+  const pick = {
+    mine: (g) => g.mine,
+    installed: (g) => INSTALLED.includes(g.status.state),
+    updates: (g) => !!g.status.update_available,
+    new: (g) => (g.added || g.date || "") >= recent,
+  }[show] || (() => true);
+  const list = games.filter((g) => (!scope || g.scope === scope) && pick(g));
   const when = (g) => g.added || g.date || "";
   if (by === "newest") list.sort((a, b) => when(b).localeCompare(when(a)));
   else if (by === "downloads") list.sort((a, b) => (b.downloads || 0) - (a.downloads || 0));
@@ -252,6 +271,7 @@ function sortFilter(games) {
 }
 $("sort").addEventListener("change", () => { if (S) render(); });
 $("scope").addEventListener("change", () => { if (S) render(); });
+$("show").addEventListener("change", () => { if (S) render(); });
 
 function applySettings(st) {
   if (!st) return;
@@ -485,7 +505,7 @@ function card(g, grid) {
   acts.more = acts.more.filter((x) => !x.hidden);
   if (g.sha256 && g.install === "copy") acts.more.push({text: "المصدر والبصمة", act: "source", run: () => sourceInfo(g)});
   row.append(el("button", {type: "button", class: "ghost", "data-act": "details", text: "التفاصيل",
-    "aria-label": "تفاصيل تعريب " + g.name_ar, onclick: () => detailsDialog(g, st)}));
+    "aria-label": "حالة وتفاصيل تعريب " + g.name_ar, onclick: () => detailsDialog(g, st)}));
   if (acts.more.length) row.append(moreMenu(g, acts.more));
   body.append(row);
   if (why) body.append(why);
@@ -529,9 +549,54 @@ async function precheckThenInstall(g, confirmed) {
   }
 }
 
-/* «التفاصيل»: what used to crowd the card */
+/* «حدّث»: what changed in the new version, then the update (the previous one stays kept) */
+async function updateOne(g, st, confirmed) {
+  const body = [el("p", {text: "من " + (st.installed_version || "؟") + " إلى " + (g.version || "؟") + "."})];
+  if ((g.changes_ar || []).length) {
+    const ul = el("ul", {class: "changes"});
+    for (const c of g.changes_ar) ul.append(el("li", {text: c}));
+    body.push(el("h3", {text: "ما الجديد في هذه النسخة"}), ul);
+  } else body.push(el("p", {class: "small soft", text: "لم يذكر المعرّب ما تغيّر في هذه النسخة."}));
+  body.push(el("p", {class: "small soft", text: "نحتفظ بالنسخة الحالية، فإن لم تعجبك الجديدة اختر «ارجع للنسخة السابقة». أغلق اللعبة وSteam قبل المتابعة."}));
+  const ok = await dialog("تحديث تعريب «" + g.name_ar + "»", body, [{text: "لاحقاً", value: false}, {text: "حدّث الآن", value: true, cls: "primary"}]);
+  if (ok) runJob("/api/update", g, {confirm_build: confirmed()});
+}
+
+/* «التفاصيل»: the game's status screen (state, version, date, update, checks, every action in one place) + notes */
 function detailsDialog(g, st) {
   const out = [];
+  const [cls, ic, label] = st.state === "installed" && st.update_available ? ["warn", "down", "تحديث للتعريب متاح"] : (PILL[st.state] || PILL.no_game);
+  const line = el("div", {class: "stline"}, el("span", {class: "sticker " + cls}, icon(ic), el("span", {text: label})));
+  const cp = compatLine(g, st);
+  if (cp) line.append(cp);
+  out.push(line);
+  const stf = [];
+  if (st.installed_version) stf.push(["النسخة المثبّتة", st.installed_version, "ltr"]);
+  if (g.changed_at) stf.push(["آخر تثبيت أو تغيير", g.changed_at, "ltr"]);
+  if (st.update_available) stf.push(["نسخة جديدة متاحة", g.version || "", "ltr"]);
+  if (st.previous_version) stf.push(["نسخة سابقة محفوظة", st.previous_version, "ltr"]);
+  if (stf.length) {
+    const dl = el("dl", {class: "kv"});
+    for (const [k, v, dir] of stf) dl.append(el("dt", {text: k}), el("dd", {}, el("bdi", {dir: dir || null, text: v})));
+    out.push(dl);
+  }
+  if (st.message_ar) out.push(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) ? "warn" : "bad"), text: st.message_ar}));
+  if (st.check_ar) out.push(el("p", {class: "result bad", text: st.check_ar}));
+  if (st.update_available && (g.changes_ar || []).length) {
+    const ul = el("ul", {class: "changes"});
+    for (const c of g.changes_ar) ul.append(el("li", {text: c}));
+    out.push(el("h3", {text: "ما الجديد في النسخة " + (g.version || "")}), ul);
+  }
+  const acts = actionsFor(g, st, () => CONFIRMED.has(g.id));
+  const all = [acts.primary, ...acts.more].filter((x) => x && !x.hidden && !x.disabled && !(x.needsConfirm && !CONFIRMED.has(g.id)));
+  if (all.length && busyId === null) {
+    const row = el("div", {class: "acts"});
+    all.forEach((x, i) => row.append(el("button", {type: "button", class: i === 0 ? "primary" : x.danger ? "ghost danger-item" : "ghost", text: x.text,
+      onclick: () => { $("dlg").close(); x.run(); }})));
+    out.push(row);
+  }
+  out.push(el("h3", {text: "عن التعريب"}));
+  const n0 = out.length;
   const facts = [];
   if (g.version) facts.push(["نسخة التعريب", g.version, "ltr"]);
   if (st.installed_version && st.installed_version !== g.version) facts.push(["المثبّت عندك", st.installed_version, "ltr"]);
@@ -565,7 +630,7 @@ function detailsDialog(g, st) {
     if (n) out.push(el("details", {class: "issues"}, el("summary", {text: "الملفات التي ستُضاف أو تُستبدل (" + n + ")"}),
       el("p", {class: "small soft", text: "(+) ملف جديد، (↻) ملف للعبة نحفظ أصله قبل استبداله."}), ul));
   }
-  if (!out.length) out.push(el("p", {class: "soft", text: "لا تفاصيل إضافية لهذا التعريب."}));
+  if (out.length === n0) out.push(el("p", {class: "soft", text: "لا تفاصيل إضافية لهذا التعريب."}));
   dialog(g.name_ar, out, [{text: "إغلاق", value: true, cls: "primary"}]);
 }
 
@@ -586,8 +651,11 @@ function actionsFor(g, st, confirmed) {
   const choose = {text: "حدّد مجلد اللعبة", run: () => chooseFolder(g)};
   let primary = null;
   switch (st.state) {
-    case "no_game":
-      primary = st.can_choose ? choose : null;
+    case "no_game":                       // not on this PC: get the game first; «حدّد مجلد اللعبة» when it is elsewhere
+      if (g.store === "steam" && /^[0-9]{1,10}$/.test(g.appid || "")) {
+        primary = {text: "صفحة اللعبة في Steam", act: "store", run: () => api("/api/store-page", {id: g.id}).then(okOrToast)};
+        if (st.can_choose) more.push(choose);
+      } else primary = st.can_choose ? choose : null;
       more.push(dl, dlTo, page);
       break;
     case "ready":
@@ -598,7 +666,7 @@ function actionsFor(g, st, confirmed) {
       primary = Object.assign({}, install, {needsConfirm: true}); more.push(dl, dlTo, page);
       break;
     case "installed":
-      if (st.update_available) primary = {text: "حدّث", act: "update", needsConfirm: !!st.update_build_differs, run: () => runJob("/api/update", g, {confirm_build: confirmed()})};
+      if (st.update_available) primary = {text: "حدّث", act: "update", needsConfirm: !!st.update_build_differs, run: () => updateOne(g, st, confirmed)};
       else primary = st.can_play ? play : verify;
       if (primary !== verify) more.push(verify);
       if (st.can_play && primary !== play) more.push(play);
@@ -699,7 +767,7 @@ async function runJob(path, g, body) {
 }
 
 function disableAll(on) {
-  document.querySelectorAll(".actions button, #installall, #restoreall, #quit").forEach((b) => { b.disabled = on; });
+  document.querySelectorAll(".actions button, #installall, #updateall, #restoreall, #quit").forEach((b) => { b.disabled = on; });
 }
 
 function progressView(j) {
@@ -941,6 +1009,20 @@ $("installall").addEventListener("click", async () => {
   const r = await runJob("/api/install-all", null, {});
   if (r && (r.results || r.skipped)) {
     dialog(r.ok ? "ثُبّتت تعريبات ألعابك" : "توقّف التثبيت عند أول مشكلة", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
+  }
+});
+$("updateall").addEventListener("click", async () => {
+  const list = S.games.filter((g) => g.status && g.status.update_available);
+  const ul = el("ul");
+  for (const g of list) ul.append(el("li", {text: g.name_ar + " ← " + (g.version || "")}));
+  const ok = await dialog("حدّث كل التعريبات", [ul,
+    el("p", {class: "small soft", text: "نحدّثها واحداً بعد الآخر ونتوقف عند أول مشكلة. نحتفظ بالنسخة السابقة لكل تعريب لترجع إليها بضغطة. "
+      + "التحديث الذي لم يُختبر على إصدار لعبتك نتركه لتحدّثه من بطاقته."})],
+    [{text: "إلغاء", value: false}, {text: "حدّث الكل", value: true, cls: "primary"}]);
+  if (!ok) return;
+  const r = await runJob("/api/update-all", null, {});
+  if (r && (r.results || r.skipped)) {
+    dialog(r.ok ? "حُدّثت التعريبات" : "توقّف التحديث عند أول مشكلة", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);
   }
 });
 $("restoreall").addEventListener("click", async () => {

@@ -42,6 +42,14 @@
       <option value="downloads">الأكثر تنزيلاً</option>
       <option value="az">الاسم (أ–ي)</option>
     </select>
+    <label for="show">اعرض</label>
+    <select id="show">
+      <option value="">الكل</option>
+      <option value="mine">ألعابي على هذا الجهاز</option>
+      <option value="installed">التعريبات المثبّتة</option>
+      <option value="updates">لها تحديث</option>
+      <option value="new">المضافة حديثاً</option>
+    </select>
     <label for="scope">نوع التعريب</label>
     <select id="scope">
       <option value="">الكل</option>
@@ -55,6 +63,7 @@
       <span class="withwhy">
         <button id="installall" class="secondary" type="button" aria-describedby="installall-why">ثبّت كل تعريبات ألعابي</button>
         <span id="installall-why" class="why" hidden></span>
+        <button id="updateall" class="secondary" type="button" hidden>حدّث كل التعريبات</button>
       </span>
     </div>
     <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس. «ثبّت كل تعريبات ألعابي» يثبّت التعريب لكل لعبة جاهزة هنا، واحدة بعد الأخرى، ويتوقف عند أول مشكلة ليخبرك.</p>

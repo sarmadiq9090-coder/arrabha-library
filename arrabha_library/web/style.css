@@ -7,7 +7,7 @@
   --paper:#fffcf3;--card:#ffffff;--ink:#1c2a22;--soft:#4f5c54;--rule:#dde5d8;--line:#7d8a80;
   --forest:#123b2a;--on-forest:#ffffff;--accent-text:#1d5c40;--lime:#c6f24e;--on-lime:#123b2a;
   --sun:#ffe07a;--on-sun:#4a3500;--rose:#ffd3dd;--on-rose:#7a1730;--mist:#e6eee4;--on-mist:#24372b;
-  --bad:#a3283f;--bad-bg:#fdecef;--ok:#1d5c40;--ok-bg:#e8f6dc;--focus:#1f63c2;--shade:rgba(18,59,42,.42);
+  --warn-ink:#875200;--bad:#a3283f;--bad-bg:#fdecef;--ok:#1d5c40;--ok-bg:#e8f6dc;--focus:#1f63c2;--shade:rgba(18,59,42,.42);
   --cover-a:#123b2a;--cover-b:#1b5038;--cover-ink:#f2f8e8;
   --s1:.25rem;--s2:.5rem;--s3:.75rem;--s4:1rem;--s5:1.5rem;--s6:2rem;--s7:3rem;
   --t-small:.875rem;--t-body:1rem;--t-title:1.75rem;
@@ -17,7 +17,7 @@
   --paper:#0f1a14;--card:#16241c;--ink:#eaf2e6;--soft:#aebdb2;--rule:#2a3b31;--line:#7f9286;
   --forest:#c6f24e;--on-forest:#123b2a;--accent-text:#c6f24e;--lime:#c6f24e;--on-lime:#123b2a;
   --sun:#ffe07a;--on-sun:#3d2c00;--rose:#ffb3c7;--on-rose:#4d0d1e;--mist:#2a3b31;--on-mist:#dbe7d8;
-  --bad:#ffa3b3;--bad-bg:#3a1820;--ok:#c6f24e;--ok-bg:#1f3325;--focus:#8ab8ff;--shade:rgba(0,0,0,.6);
+  --warn-ink:#f2c94c;--bad:#ffa3b3;--bad-bg:#3a1820;--ok:#c6f24e;--ok-bg:#1f3325;--focus:#8ab8ff;--shade:rgba(0,0,0,.6);
   --cover-a:#0b2419;--cover-b:#123b2a;--cover-ink:#eaf2e6}}
 
 *{box-sizing:border-box}
@@ -198,7 +198,7 @@ dialog::backdrop{background:var(--shade)}
   --paper:#0f1a14;--card:#16241c;--ink:#eaf2e6;--soft:#aebdb2;--rule:#2a3b31;--line:#7f9286;
   --forest:#c6f24e;--on-forest:#123b2a;--accent-text:#c6f24e;--lime:#c6f24e;--on-lime:#123b2a;
   --sun:#ffe07a;--on-sun:#3d2c00;--rose:#ffb3c7;--on-rose:#4d0d1e;--mist:#2a3b31;--on-mist:#dbe7d8;
-  --bad:#ffa3b3;--bad-bg:#3a1820;--ok:#c6f24e;--ok-bg:#1f3325;--focus:#8ab8ff;--shade:rgba(0,0,0,.6);
+  --warn-ink:#f2c94c;--bad:#ffa3b3;--bad-bg:#3a1820;--ok:#c6f24e;--ok-bg:#1f3325;--focus:#8ab8ff;--shade:rgba(0,0,0,.6);
   --cover-a:#0b2419;--cover-b:#123b2a;--cover-ink:#eaf2e6}
 :root[data-font="0"]{font-size:100%}
 :root[data-font="1"]{font-size:112.5%}
@@ -269,13 +269,19 @@ input[type=checkbox]:not(:checked){border-radius:4px}
 .compat .ic{width:1.1em;height:1.1em;flex:none}
 .compat-ok{color:var(--accent-text)}
 .compat-untested,.compat-unknown{color:var(--ink)}
-.compat-untested .ic,.compat-unknown .ic{color:#9a6b00}
+.compat-untested .ic,.compat-unknown .ic{color:var(--warn-ink)}
 /* the check before install */
 .dlg ul.checks{list-style:none;padding:0;display:grid;gap:var(--s3)}
 .checks li{display:grid;grid-template-columns:1.5rem 1fr;gap:var(--s2);align-items:start}
 .checks li > div{display:grid;gap:.1rem}
 .checks .ic{width:1.4rem;height:1.4rem}
 .chk-ok .ic{color:var(--accent-text)}
-.chk-warn .ic{color:#9a6b00}
-.chk-bad .ic{color:#b3261e}
+.chk-warn .ic{color:var(--warn-ink)}
+.chk-bad .ic{color:var(--bad)}
 .pagewhy{margin:0;color:var(--soft)}
+/* filters, the status screen, «حدّث كل التعريبات» */
+.stline{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.stline .sticker{position:static;transform:none;box-shadow:none}
+.dlg h3{font-size:1rem;margin:var(--s2) 0 0;padding-top:var(--s3);border-top:1px solid var(--rule)}
+.dlg .acts{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.changes{margin:0;padding-inline-start:1.2rem;font-size:var(--t-small)}

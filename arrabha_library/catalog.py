@@ -157,6 +157,10 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
     if not isinstance(ki, list) or len(ki) > 20 or any(not _str(x, 300) for x in ki):
         return None, "bad known_issues_ar"
     out["known_issues_ar"] = [x.strip() for x in ki]
+    ch = g.get("changes_ar", [])                 # what changed in this translation version («ما الجديد في التحديث»)
+    if not isinstance(ch, list) or len(ch) > 20 or any(not _str(x, 300) for x in ch):
+        return None, "bad changes_ar"
+    out["changes_ar"] = [x.strip() for x in ch]
     bid = g.get("build_id")
     if bid is not None and not _DIGITS.match(str(bid)):
         return None, "bad build_id"
