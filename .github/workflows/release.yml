@@ -2,7 +2,7 @@ name: release
 
 # Build the Windows installer on a clean Windows runner, try it (silent install, the uninstaller's --restore-all
 # step, silent uninstall) and, when asked, publish it as release v<VERSION> with SHA256SUMS.txt.
-# Started by hand (Actions -> release -> Run workflow). Never runs on a push.
+# Started by hand (Actions -> release -> Run workflow). A pull request that changes the build runs it without publishing.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +10,10 @@ on:
         description: "Publish the release (otherwise build + test only, the installer is kept as an artifact)"
         type: boolean
         default: false
+  pull_request:                       # build + try only (never publishes) when the build itself changes
+    paths:
+      - .github/workflows/release.yml
+      - tools/build_installer.py
 
 permissions:
   contents: write                     # only to create the release and upload its files
@@ -44,21 +48,32 @@ jobs:
       - name: Inno Setup
         shell: pwsh
         run: |
+          # Inno Setup 6.5.0+ ships Languages\Arabic.isl; an older ISCC on the image has none.
           function Find-Iscc {
-            @(Get-Command iscc.exe -ErrorAction SilentlyContinue | ForEach-Object { Get-Item $_.Source }) +
-            @(Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue) |
-              Select-Object -First 1
+            $c = @(Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue) +
+                 @(Get-Command iscc.exe -All -ErrorAction SilentlyContinue | ForEach-Object { Get-Item $_.Source })
+            foreach ($i in $c) { "ISCC: $($i.FullName) $($i.VersionInfo.FileVersion) Arabic.isl=$(Test-Path (Join-Path $i.DirectoryName 'Languages\Arabic.isl'))" | Write-Host }
+            $c | Where-Object { Test-Path (Join-Path $_.DirectoryName 'Languages\Arabic.isl') } | Select-Object -First 1
           }
           $iscc = Find-Iscc
           if (-not $iscc) {
-            choco install innosetup --version 6.7.1 -y --no-progress
+            choco install innosetup --version 6.7.1 -y --no-progress --force
             if ($LASTEXITCODE -notin 0, 3010) { throw "choco failed: $LASTEXITCODE" }
             $global:LASTEXITCODE = 0
             $iscc = Find-Iscc
           }
-          if (-not $iscc) { throw "ISCC.exe not found" }
-          $ar = Join-Path $iscc.DirectoryName "Languages\Arabic.isl"
-          if (-not (Test-Path $ar)) { throw "Inno Setup has no Languages\Arabic.isl" }
+          if (-not $iscc) {
+            # last resort: Arabic.isl of Inno Setup 6.7.1 (tag is-6_7_1), pinned, into an ISCC of 6.5.0 or newer
+            $new = @(Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue) |
+                   Where-Object { [version]$_.VersionInfo.FileVersion -ge [version]"6.5.0" } | Select-Object -First 1
+            if (-not $new) { throw "no Inno Setup 6.5.0+ (needed for Languages\Arabic.isl)" }
+            $isl = Join-Path $env:RUNNER_TEMP "Arabic.isl"
+            Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_1/Files/Languages/Arabic.isl" -OutFile $isl
+            if ((Get-FileHash $isl -Algorithm SHA256).Hash -ne "D621121EBA68640CC9CB3E1E63593D9B5905C15AB6D1DCFA168DF603F52E0CAD") { throw "Arabic.isl hash mismatch" }
+            Copy-Item $isl (Join-Path $new.DirectoryName "Languages\Arabic.isl")
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "ISCC.exe with Languages\Arabic.isl not found" }
           "ARRABHA_ISCC=$($iscc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "Inno Setup: $($iscc.FullName)"
 
