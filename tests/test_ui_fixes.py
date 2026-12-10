@@ -54,6 +54,13 @@ class SteamStoreCover(LibCase):
 
 
 class DownloadsFolder(LibCase):
+    def setUp(self):
+        super().setUp()
+        # Windows' own Known Folder answer is cached per process (the first test's temp profile): not under test
+        p = mock.patch.object(common, "_known_downloads", return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_missing_downloads_is_created(self):
         user = Path(os.environ["USERPROFILE"])
         self.assertFalse((user / "Downloads").exists())
