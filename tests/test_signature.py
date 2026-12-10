@@ -106,7 +106,8 @@ class SignedCatalog(LibCase):
         raw = self.raw if raw is None else raw
         seen = []
 
-        def fetch(url, cap, hosts=net.ALLOWED_HOSTS, timeout=net.TIMEOUT, accept="*/*"):
+        def fetch(url, cap, hosts=net.ALLOWED_HOSTS, timeout=net.TIMEOUT, accept="*/*", headers=None):
+            url = url.split("?", 1)[0]                 # the cache-busting query (catalog.fresh_url)
             seen.append(url)
             self.assertTrue(net.allowed_url(url, hosts))
             if down:

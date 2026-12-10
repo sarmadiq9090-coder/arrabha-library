@@ -55,6 +55,7 @@ class State:
         self.counts: dict[str, int] = {}
         self.recovered: list[dict] = []
         self.whats_new: list[dict] | None = None      # computed once per run, against the last open
+        self.baseline: dict | None = None             # the versions seen at the last visit (before this run)
         self.app_news: list[dict] | None = None       # «ما الجديد في المكتبة» after the app was updated: once per run
 
     def catalog(self, refresh: bool = False) -> dict:
@@ -211,6 +212,7 @@ def _card(g: dict) -> dict:
     out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
+    out["is_new"] = any(x["id"] == g["id"] and x["kind"] == "new" for x in STATE.whats_new or [])   # «جديد»
     if g["id"] in STATE.counts:
         out["downloads"] = STATE.counts[g["id"]]
     return out
@@ -221,7 +223,10 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
         STATE.invalidate()
     cat = STATE.catalog(refresh)
     if STATE.whats_new is None and cat["games"] and not cat.get("stale"):
+        STATE.baseline = settings.load()["seen_versions"]     # None on the very first open: nothing is «جديد»
         STATE.whats_new = news.open_app(cat["games"])
+    elif refresh and STATE.whats_new is not None and cat["games"] and cat.get("origin") in ("url", "file"):
+        STATE.whats_new = news.open_app(cat["games"], STATE.baseline)   # a refresh while open: same last visit
     if STATE.app_news is None:
         STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]

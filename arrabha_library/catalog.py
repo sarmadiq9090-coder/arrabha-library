@@ -366,14 +366,26 @@ def check_signature(raw: bytes, sig_text) -> bool:
     return False
 
 
+NO_CACHE = {"Cache-Control": "no-cache", "Pragma": "no-cache"}
+
+
+def fresh_url(src: str) -> str:
+    """``src`` with a cache-busting query: GitHub Pages' CDN keeps a copy up to 10 minutes (max-age=600), and a
+    new query is a new cache key there, so a translation published a minute ago is seen now, not in 10 minutes."""
+    u = urlsplit(src)
+    q = (u.query + "&" if u.query else "") + f"t={int(time.time())}"
+    return u._replace(query=q).geturl()
+
+
 def _fetch(src: str) -> tuple[bytes, str]:
     """The catalog's raw bytes and, when signatures are required, its verified .sig text. A missing or invalid
-    signature is a failed fetch (LibraryError ``signature``): nothing new is trusted."""
-    raw = net.fetch_bytes(src, MAX_CATALOG, timeout=20)
+    signature is a failed fetch (LibraryError ``signature``): nothing new is trusted. Both reads skip the CDN's
+    copy (:func:`fresh_url` + no-cache headers); the cache file keeps ``src`` itself."""
+    raw = net.fetch_bytes(fresh_url(src), MAX_CATALOG, timeout=20, headers=NO_CACHE)
     if not signature_required():
         return raw, ""
     try:
-        sig = net.fetch_bytes(sig_url(src), MAX_SIG, timeout=SIG_TIMEOUT).decode("ascii")
+        sig = net.fetch_bytes(fresh_url(sig_url(src)), MAX_SIG, timeout=SIG_TIMEOUT, headers=NO_CACHE).decode("ascii")
     except (LibraryError, UnicodeDecodeError) as e:
         raise LibraryError(SIG_AR, "signature", f"no signature: {e}"[:300]) from e
     if not check_signature(raw, sig):
