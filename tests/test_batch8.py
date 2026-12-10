@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from arrabha_library import installer, popular, ratings, server, settings, stores
+from arrabha_library import installer, linereports, popular, ratings, server, settings, stores
 from arrabha_library.common import LibraryError
 from fixtures import LibCase
 
@@ -205,3 +205,111 @@ class Ratings(LibCase):
         r = ratings.rated()
         self.assertEqual(len(r), ratings.MAX_RATED)
         self.assertIn(f"g{ratings.MAX_RATED + 4}", r)
+
+
+# ---------------------------------------------------------------- «بلّغ عن سطر خاطئ»
+LINES = [["0123456789ab", "اضغط الزرّ الأحمر"], ["0123456789ac", "لا تضغط الزر"], ["0123456789ad", "انتهت اللعبة"],
+         ["0123456789ae", "أُغلقت الأبواب"], ["BAD", "سطر بمعرّف خاطئ"], ["0123456789af"], "x", ["0123456789b0", ""]]
+INDEX = {"kind": "arrabha-lines", "format": 1, "fields": ["id", "ar"], "lines": LINES}
+
+
+class LineReports(LibCase):
+    def setUp(self):
+        super().setUp()
+        from fixtures import APPID, V1
+        files = dict(V1, **{linereports.INDEX_NAME: json.dumps(INDEX, ensure_ascii=False).encode("utf-8")})
+        self.games = [self.entry("fake-game", APPID, "100", "pkg-lines.zip", files)]
+        self.write_catalog()
+        server.STATE.__init__()
+
+    def test_reasons_are_the_sites_six_codes(self):
+        self.assertEqual(linereports.REASONS, ("wrong", "english", "clipped", "broken", "names", "spelling"))
+        self.assertEqual(set(linereports.REASON_AR), set(linereports.REASONS))
+        cards = (ROOT / "arrabha_library" / "web" / "cards.js").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'\["(\w+)", "[^"]+"\]', cards[cards.index("LINE_REASONS"):cards.index("async function reportLine")]),
+                         list(linereports.REASONS))
+
+    def test_parse_is_strict(self):
+        rows = linereports.parse(json.dumps(INDEX).encode())
+        self.assertEqual([r[0] for r in rows], ["0123456789ab", "0123456789ac", "0123456789ad", "0123456789ae"])
+        for junk in (b"", b"<html>", b"[]", json.dumps(dict(INDEX, kind="other")).encode(),
+                     json.dumps(dict(INDEX, format=2)).encode(), json.dumps(dict(INDEX, lines={"a": 1})).encode()):
+            self.assertEqual(linereports.parse(junk), [])
+        three = linereports.parse(json.dumps(dict(INDEX, lines=[["0123456789ab", "عربي", "Arabic"]])).encode())
+        self.assertEqual(three, [("0123456789ab", "عربي", "Arabic")])        # a future index with the source
+
+    def test_search_folds_like_the_app_and_ranks_the_whole_phrase_first(self):
+        from arrabha_library.common import fold
+        rows = [(i, ar, en, fold(ar), fold(en)) for i, ar, en in linereports.parse(json.dumps(INDEX).encode())]
+        hits, more = linereports.search(rows, "الزر")                   # the shadda in «الزرّ» is folded away
+        self.assertEqual([h["l"] for h in hits], ["0123456789ac", "0123456789ab"])   # whole phrase, then shorter first
+        self.assertFalse(more)
+        self.assertEqual([h["l"] for h in linereports.search(rows, "اغلقت")[0]], ["0123456789ae"])   # hamza forms
+        self.assertEqual([h["l"] for h in linereports.search(rows, "الأحمر اضغط")[0]], ["0123456789ab"])   # every word
+        self.assertEqual(linereports.search(rows, "ا"), ([], False))                 # too short
+        self.assertEqual(len(linereports.search(rows * 20, "الزر", limit=5)[0]), 5)
+        self.assertTrue(linereports.search(rows * 20, "الزر", limit=5)[1])
+
+    def test_only_an_installed_translation_with_its_own_index_offers_the_button(self):
+        card = server.api_state()["games"][0]
+        self.assertNotIn("can_report_line", card)                      # not installed
+        with self.assertRaises(LibraryError) as c:
+            server.api_post("/api/lines", {"id": "fake-game", "q": "الزر"})
+        self.assertEqual(c.exception.code, "not_installed")
+        installer.install(self.game())
+        server.STATE.invalidate()
+        self.assertTrue(server.api_state()["games"][0]["can_report_line"])
+        r = server.api_post("/api/lines", {"id": "fake-game", "q": "الزر"})
+        self.assertEqual([x["l"] for x in r["lines"]], ["0123456789ac", "0123456789ab"])
+        self.assertEqual(r["count"], 4)
+        # the file is not the one the journal recorded (changed by hand): ignored, no button
+        j = installer.load_journal("fake-game")
+        p = Path(j["game_dir"]) / linereports.INDEX_NAME
+        p.write_text(json.dumps(dict(INDEX, lines=[["ffffffffffff", "مزوّر"]])), encoding="utf-8")
+        linereports._CACHE.clear()
+        with self.assertRaises(LibraryError) as c:
+            server.api_post("/api/lines", {"id": "fake-game", "q": "مزوّر"})
+        self.assertEqual(c.exception.code, "no_index")
+        p.unlink()
+        server.STATE.invalidate()
+        self.assertNotIn("can_report_line", server.api_state()["games"][0])
+
+    def test_old_translation_without_index_has_no_button(self):
+        from fixtures import APPID, V1
+        self.games = [self.entry("fake-game", APPID, "100", "pkg-old.zip", V1)]
+        self.write_catalog()
+        installer.install(self.game())
+        server.STATE.invalidate()
+        card = server.api_state()["games"][0]
+        self.assertTrue(card["can_rate"])
+        self.assertNotIn("can_report_line", card)
+
+    def test_report_opens_the_site_with_ids_and_a_code_only(self):
+        installer.install(self.game())
+        opened = []
+        with mock.patch.object(server, "open_external", side_effect=opened.append):
+            r = server.api_post("/api/report_line", {"id": "fake-game", "line": "0123456789ad", "reason": "spelling"})
+        self.assertEqual(opened, ["https://fastkiwi.app/ar/games/report-line/?id=fake-game&v=1.0&l=0123456789ad&r=spelling"])
+        self.assertEqual(r["url"], opened[0])
+        self.assertNotIn("انتهت", r["url"])                              # never the text
+        with mock.patch.object(server, "open_external", side_effect=AssertionError("opened")):
+            for line, reason, code in (("ffffffffffff", "wrong", "no_line"), ("0123456789ad", "great", "no_reason"),
+                                       ("../x", "wrong", "no_line"), ("0123456789AD", "wrong", "no_line")):
+                with self.assertRaises(LibraryError) as c:
+                    server.api_post("/api/report_line", {"id": "fake-game", "line": line, "reason": reason})
+                self.assertEqual(c.exception.code, code, (line, reason))
+        for gid, ver, line, reason in (("fake-game", "1|x", "0123456789ad", "wrong"), ("Bad", "1", "0123456789ad", "wrong"),
+                                       ("fake-game", "1", "0123456789ad", "<b>"), ("fake-game", "1", "0123456789a", "wrong")):
+            with self.assertRaises(LibraryError):
+                linereports.report_url(gid, ver, line, reason)
+
+    def test_the_index_goes_with_the_translation(self):
+        installer.install(self.game())
+        j = installer.load_journal("fake-game")
+        self.assertIn(linereports.INDEX_NAME, j["added"])
+        installer.disable("fake-game")
+        self.assertTrue(linereports.available("fake-game"))              # disabled: read from the stash
+        installer.enable("fake-game")
+        installer.remove("fake-game")
+        self.assertFalse((Path(j["game_dir"]) / linereports.INDEX_NAME).exists())
+        self.assertFalse(linereports.available("fake-game"))

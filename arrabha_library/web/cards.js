@@ -155,6 +155,55 @@ async function rateOne(g) {
   load({quiet: true});
 }
 
+/* «بلّغ عن سطر خاطئ»: search the lines of the INSTALLED translation (its own index file, read on this PC), pick one and a
+   reason; the site's page opens with only the ids and the reason code (the line's text never leaves this PC) */
+const LINE_REASONS = [["wrong", "ترجمة خاطئة"], ["english", "كلمة بقيت بالإنجليزية"], ["clipped", "نص مقطوع أو خارج مكانه"],
+  ["broken", "حروف مقلوبة أو متقطعة"], ["names", "اسم أو مصطلح غير موحّد"], ["spelling", "خطأ إملائي"]];
+async function reportLine(g) {
+  const q = el("input", {type: "search", id: "rl-q", maxlength: "200", autocomplete: "off", "aria-describedby": "rl-help"});
+  const list = el("ul", {class: "rl-list", id: "rl-list", role: "radiogroup", "aria-label": "الأسطر التي وجدناها"});
+  const status = el("p", {class: "small soft", id: "rl-status", role: "status", "aria-live": "polite",
+    text: "اكتب كلمتين على الأقل من السطر كما ظهر في اللعبة."});
+  const reasons = el("fieldset", {class: "rl-reasons"}, el("legend", {text: "ما المشكلة في السطر؟"}),
+    ...LINE_REASONS.map(([c, t]) => el("label", {}, el("input", {type: "radio", name: "rl-reason", value: c}), document.createTextNode(" " + t))));
+  let timer = null, seq = 0;
+  const go = () => $("dlg-actions").querySelector(".primary");
+  const picked = () => (document.querySelector("input[name=rl-line]:checked") || {}).value || "";
+  const reason = () => (document.querySelector("input[name=rl-reason]:checked") || {}).value || "";
+  const sel = {line: "", reason: ""};               // kept here: the window's body is emptied when it closes
+  const ready = () => { sel.line = picked(); sel.reason = reason(); const b = go(); if (b) b.disabled = !(sel.line && sel.reason); };
+  const run = async () => {
+    const my = ++seq, text = q.value.trim();
+    if (text.length < 2) { list.replaceChildren(); status.textContent = "اكتب كلمتين على الأقل من السطر كما ظهر في اللعبة."; ready(); return; }
+    const r = await api("/api/lines", {id: g.id, q: text});
+    if (my !== seq) return;
+    if (!r.ok) { list.replaceChildren(); status.textContent = r.message_ar || "تعذّر البحث."; ready(); return; }
+    list.replaceChildren(...r.lines.map((x, i) => el("li", {}, el("label", {},
+      el("input", {type: "radio", name: "rl-line", value: x.l, id: "rl-l" + i}),
+      el("bdi", {dir: "auto", class: "rl-ar", text: x.ar}),
+      x.en ? el("bdi", {dir: "ltr", class: "small soft rl-en", text: x.en}) : null))));
+    status.textContent = r.lines.length ? (r.more ? "أول " + r.lines.length + " سطراً. اكتب كلمات أكثر لتضييق البحث." : "اختر السطر الذي رأيته.")
+      : "لم نجد سطراً بهذه الكلمات. جرّب كلمات أخرى من السطر نفسه.";
+    ready();
+  };
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 250); });
+  list.addEventListener("change", ready);
+  reasons.addEventListener("change", ready);
+  const p = dialog("بلّغ عن سطر خاطئ: «" + g.name_ar + "»", [
+    el("p", {id: "rl-help", text: "اكتب كلمات رأيتها في السطر الخاطئ داخل اللعبة، ثم اختر السطر والسبب."}),
+    el("label", {for: "rl-q", text: "ابحث في أسطر التعريب المثبّت عندك"}), q, status, list, reasons,
+    el("p", {class: "small soft", text: "البلاغ مجهول: يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك. تفتح صفحة في المتصفح لتضغط فيها «أرسل البلاغ»."})],
+    [{text: "إلغاء", value: null}, {text: "تابع إلى صفحة البلاغ", value: "go", cls: "primary"}], {focus: "first"});
+  $("dlg").classList.add("wide");
+  ready();
+  if (await p !== "go") return;
+  const line = sel.line, why = sel.reason;
+  if (!line || !why) { toast("اختر السطر والسبب أولاً.", true); return; }
+  const r = await api("/api/report_line", {id: g.id, line, reason: why});
+  if (!r.ok) { okOrToast(r); return; }
+  toast("فتحنا صفحة البلاغ في المتصفح. تأكّد من السبب ثم اضغط «أرسل البلاغ». البلاغ مجهول.");
+}
+
 /* the version check, in one line on the card: matches / not tested on your version / unknown */
 function compatLine(g, st) {
   if (["no_game", "page", "disabled", "playing_english"].includes(st.state) || g.install !== "copy") return null;
@@ -241,6 +290,8 @@ function detailsDialog(g, st) {
     out.push(row);
   }
   if (g.rating || g.can_rate) out.push(...ratingBlock(g));
+  if (g.can_report_line) out.push(el("div", {class: "acts"}, el("button", {type: "button", class: "ghost", "data-act": "report-line",
+    text: "بلّغ عن سطر خاطئ", onclick: () => reportLine(g)})));
   out.push(el("h3", {text: "عن التعريب"}));
   const n0 = out.length;
   const facts = [];

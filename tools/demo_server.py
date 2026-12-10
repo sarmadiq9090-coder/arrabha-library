@@ -76,6 +76,10 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
                 f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"installdir"\t\t"{folder}"\n\t"buildid"\t\t"{gbuild}"\n}}\n',
                 encoding="utf-8")
         files = {"Data/strings.txt": os.urandom(2 << 20), "Data/ar/font.dat": b"font"}
+        if gid == "click-the-button":                    # demo only: a translation published with its line index
+            files["arrabha-lines.json"] = json.dumps({"kind": "arrabha-lines", "format": 1, "fields": ["id", "ar"], "lines": [
+                ["0123456789ab", "اضغط الزر الأحمر"], ["0123456789ac", "لا تضغط الزر"], ["0123456789ad", "انتهت اللعبة"],
+                ["0123456789ae", "إعدادات الصوت"]]}, ensure_ascii=False).encode("utf-8")
         z = cat / f"{gid}.zip"
         with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:
             for n, b in files.items():
@@ -87,7 +91,8 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
                       "sha256": hashlib.sha256(data).hexdigest(),
                       "page": f"https://fastkiwi.app/game-localizations/{gid}/",
                       "detect": [f"{folder or 'Sardoinky'}.exe"],
-                      "removal": {"delete": ["Data/ar/font.dat"], "dirs": ["Data/ar"], "restore": ["Data/strings.txt"]},
+                      "removal": {"delete": ["Data/ar/font.dat"] + (["arrabha-lines.json"] if "arrabha-lines.json" in files else []),
+                                  "dirs": ["Data/ar"], "restore": ["Data/strings.txt"]},
                       **extra})
     gid, app, folder, ar, en = EPIC                       # an Epic Games install (fake launcher manifest)
     d = root / "Epic Games" / folder

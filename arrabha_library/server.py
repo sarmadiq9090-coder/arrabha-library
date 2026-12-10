@@ -27,6 +27,7 @@ from . import (
     health,
     installer,
     jobs,
+    linereports,
     news,
     popular,
     ratings,
@@ -235,6 +236,8 @@ def _card(g: dict, rated: dict | None = None) -> dict:
     if s.get("state") in RATEABLE and ratings.VERSION_RE.match(iv):   # «قيّم هذا التعريب» / «غيّر تقييمك»
         out["can_rate"] = True
         out["rated"] = (rated if rated is not None else ratings.rated()).get(g["id"]) == iv
+        if linereports.available(g["id"]):             # «بلّغ عن سطر خاطئ»: only when this install has its line index
+            out["can_report_line"] = True
     return out
 
 
@@ -621,6 +624,17 @@ def api_post(path: str, body: dict) -> dict:
         ratings.remember(g["id"], ver)
         STATE.invalidate()
         return {"ok": True, "url": url, "version": ver}
+    if path == "/api/lines":                            # «بلّغ عن سطر خاطئ»: search the installed index, on this PC only
+        STATE.game(gid)
+        return linereports.lines(gid, str(body.get("q") or ""))
+    if path == "/api/report_line":                      # the site's report page with ids and a reason code; no text
+        g = STATE.game(gid)
+        st = installer.status(g)
+        if st.get("state") not in RATEABLE:
+            raise LibraryError("ثبّت التعريب أولاً، ثم بلّغ عن السطر.", "not_installed")
+        url = linereports.report(g["id"], str(body.get("line") or ""), str(body.get("reason") or ""))
+        open_external(url)
+        return {"ok": True, "url": url}
     if path == "/api/heartbeat":
         return {"ok": True}
     if path == "/api/bye":

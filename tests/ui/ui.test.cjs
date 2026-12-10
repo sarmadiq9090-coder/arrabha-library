@@ -165,6 +165,29 @@ const TESTS = {
     assert.ok(await p.locator("#dlg-body button", {hasText: "قيّم هذا التعريب"}).count(), "the button in the details too");
     await p.click("#dlg-x"); await p.waitForTimeout(150);
   },
+  async "«بلّغ عن سطر خاطئ»: search the installed translation's own lines, pick one and a reason (nothing sent before the site's page)"(p) {
+    const card = p.locator('.card[data-id="click-the-button"]').first();
+    await card.locator('[data-act="details"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details");
+    await p.locator('#dlg-body button[data-act="report-line"]').click();
+    await waitFor(p, () => !!document.getElementById("rl-q"), "the report-line window");
+    assert.ok(await p.locator("#dlg-actions button.primary").isDisabled(), "nothing chosen: the button waits");
+    await p.fill("#rl-q", "الزر");
+    await waitFor(p, () => document.querySelectorAll("#rl-list input").length === 2, "two lines found");
+    const shown = await p.locator("#rl-list label").allTextContents();
+    assert.deepStrictEqual(shown.map((t) => t.trim()), ["لا تضغط الزر", "اضغط الزر الأحمر"]);
+    await p.locator("#rl-list label").first().click();
+    assert.ok(await p.locator("#dlg-actions button.primary").isDisabled(), "a line without a reason: still waits");
+    await p.locator(".rl-reasons label", {hasText: "خطأ إملائي"}).click();
+    assert.ok(!(await p.locator("#dlg-actions button.primary").isDisabled()), "line + reason: ready");
+    assert.deepStrictEqual(await axeCheck(p, "report-line window"), []);
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    const other = p.locator('.card[data-id="prison-architect"]').first();
+    await other.locator('[data-act="details"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open, "details of a translation not installed");
+    assert.strictEqual(await p.locator('#dlg-body button[data-act="report-line"]').count(), 0, "not installed: no button");
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+  },
   async "download only shows the numbered manual steps"(p) {
     const card = p.locator('.card[data-id="prison-architect"]').first();
     await card.locator('[data-act="more"]').click();
