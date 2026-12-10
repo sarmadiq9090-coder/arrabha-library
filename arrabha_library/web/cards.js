@@ -161,7 +161,7 @@ const LINE_REASONS = [["wrong", "ترجمة خاطئة"], ["english", "كلمة 
   ["broken", "حروف مقلوبة أو متقطعة"], ["names", "اسم أو مصطلح غير موحّد"], ["spelling", "خطأ إملائي"]];
 async function reportLine(g) {
   const q = el("input", {type: "search", id: "rl-q", maxlength: "200", autocomplete: "off", "aria-describedby": "rl-help"});
-  const list = el("ul", {class: "rl-list", id: "rl-list", role: "radiogroup", "aria-label": "الأسطر التي وجدناها"});
+  const list = el("div", {class: "rl-list", id: "rl-list", role: "radiogroup", "aria-label": "الأسطر التي وجدناها"});
   const status = el("p", {class: "small soft", id: "rl-status", role: "status", "aria-live": "polite",
     text: "اكتب كلمتين على الأقل من السطر كما ظهر في اللعبة."});
   const reasons = el("fieldset", {class: "rl-reasons"}, el("legend", {text: "ما المشكلة في السطر؟"}),
@@ -178,7 +178,7 @@ async function reportLine(g) {
     const r = await api("/api/lines", {id: g.id, q: text});
     if (my !== seq) return;
     if (!r.ok) { list.replaceChildren(); status.textContent = r.message_ar || "تعذّر البحث."; ready(); return; }
-    list.replaceChildren(...r.lines.map((x, i) => el("li", {}, el("label", {},
+    list.replaceChildren(...r.lines.map((x, i) => el("div", {}, el("label", {},
       el("input", {type: "radio", name: "rl-line", value: x.l, id: "rl-l" + i}),
       el("bdi", {dir: "auto", class: "rl-ar", text: x.ar}),
       x.en ? el("bdi", {dir: "ltr", class: "small soft rl-en", text: x.en}) : null))));
