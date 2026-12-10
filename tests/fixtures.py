@@ -57,7 +57,8 @@ class LibCase(unittest.TestCase):
                                                 "ARRABHA_STEAM_LIBS": str(self.lib),
                                                 "ARRABHA_LIBRARY_CATALOG": str(self.root / "cat" / "catalog.json"),
                                                 "USERPROFILE": str(self.root / "user"),
-                                                "ARRABHA_EPIC_MANIFESTS": str(self.root / "epic")})
+                                                "ARRABHA_EPIC_MANIFESTS": str(self.root / "epic"),
+                                                "ARRABHA_XBOX_DIRS": str(self.root / "xbox")})
         self.env.start()
         self.gog = {}                       # never the real registry, never the real Run key or notifications
         self.patches = [mock.patch("arrabha_library.stores.gog_registry", side_effect=lambda: self.gog),

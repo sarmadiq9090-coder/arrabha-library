@@ -12,7 +12,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 |---|---|---|---|
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
-| `library` (top) | object | no | `{"version": "1.1.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>"}`: when the version (SemVer) is newer than the app's, a banner links to `url`. The app never updates itself. |
+| `library` (top) | object | no | `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
 | `id` | string | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique (it names the backup folder) |
 | `name_ar`, `name_en` | string | yes | display names (≤ 200 chars) |
 | `store` | string | yes | `steam`, `gog`, `epic` or `other` |
@@ -41,6 +41,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `toggle_hint` | bool | no | shows «اضغط Alt+T للتبديل بين العربية والإنجليزية» |
 | `tested_builds` | array | no | Steam build ids (digit strings) the translation was tested on. When present it replaces the `build_id` comparison: the card shows «متوافق مع نسختك» on a match, «غير مجرَّب على نسختك» on a mismatch (install then needs the confirm), «نسخة اللعبة غير معروفة» without an appmanifest. A Steam `copy` entry needs `build_id` or `tested_builds`. |
 | `known_issues_ar` | array | no | up to 20 short strings (≤ 300 chars), shown in a collapsible «مشاكل معروفة» |
+| `enable_ar` | string | no | ≤ 1000 chars: the step the player must take inside the game for the Arabic to show (e.g. «من الإعدادات ← اللغة اختر English»). Shown right after the install and in «التفاصيل». Leave it out when the Arabic shows by itself. |
 | `changes_ar` | array | no | up to 20 short strings (≤ 300 chars): what changed in this translation `version`. Shown before «حدّث» and in the game's status window. |
 | `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |

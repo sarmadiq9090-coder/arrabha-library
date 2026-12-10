@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import VERSION, catalog, counts, covers, diagnostics, installer, jobs, news, settings
+from . import VERSION, catalog, changes, counts, covers, diagnostics, installer, jobs, news, selfupdate, settings, storage
 from .common import LibraryError, downloads_dir
 
 log = logging.getLogger("arrabha_library")
@@ -38,6 +38,7 @@ class State:
         self.counts: dict[str, int] = {}
         self.recovered: list[dict] = []
         self.whats_new: list[dict] | None = None      # computed once per run, against the last open
+        self.app_news: list[dict] | None = None       # «ما الجديد في المكتبة» after the app was updated: once per run
 
     def catalog(self, refresh: bool = False) -> dict:
         """The catalog in memory. The network is read only on the first call without a saved copy, or on an
@@ -147,8 +148,8 @@ def open_external(target: str) -> None:
     """A link or steam:// URI through Windows' own handler (the default browser / the Steam client). Patched in
     tests. Never an executable path."""
     os.startfile(target)  # noqa: S606 - only https://, steam://rungameid/<digits>, windowsdefender://threat/ and
-    # the folder of the diagnostics file just saved, the download folder, a game folder and steam://store/<digits>
-    # reach here
+    # the folder of the diagnostics file just saved, the download folder, a game folder, the app's data folder, the
+    # folder of a checked app update and steam://store/<digits> reach here
 
 
 def pick_folder(title: str) -> str:
@@ -182,7 +183,7 @@ def _card(g: dict) -> dict:
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
                                  "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
-                                 "zip_url", "sha256", "offline", "changes_ar", "appid")}
+                                 "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar")}
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
     if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
         j = installer.load_journal(g["id"]) or {}
@@ -201,6 +202,8 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
     cat = STATE.catalog(refresh)
     if STATE.whats_new is None and cat["games"] and not cat.get("stale"):
         STATE.whats_new = news.open_app(cat["games"])
+    if STATE.app_news is None:
+        STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]
     bad = installer.corrupt_journals()
     j = jobs.busy()
@@ -213,8 +216,24 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "settings": settings.public(),
             "whats_new": STATE.whats_new or [],
             "news": news.pending(),
+            "app_news": STATE.app_news,
             "job": j.view() if j else None,
             "games": [_card(g) for g in games]}
+
+
+def app_news() -> list[dict]:
+    """What changed in the app since the version that last ran here. An app from before this was remembered (the
+    guide was already seen, no version saved) gets this version's list; a first install gets nothing."""
+    s = settings.load()
+    last = s["last_version"]
+    if last == VERSION:
+        return []
+    out = changes.since(last, VERSION) if last else (changes.current(VERSION) if s["guide_done"] else [])
+    try:
+        settings.update(last_version=VERSION)
+    except OSError:
+        pass
+    return out
 
 
 MAX_PATH_CHARS = 259                     # MAX_PATH (260) minus the terminating NUL
@@ -491,6 +510,27 @@ def api_post(path: str, body: dict) -> dict:
         if not folder:
             return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
         return {"ok": True, "settings": settings.set_user({"download_dir": folder})}
+    if path == "/api/storage":
+        return {"ok": True, **storage.usage({g["id"]: g["name_ar"] for g in STATE.games()})}
+    if path == "/api/storage-clean":
+        r = storage.clean(str(body.get("kind", "")), gid)
+        STATE.invalidate()
+        return r
+    if path == "/api/open-data-folder":
+        open_external(str(storage.home()))
+        return {"ok": True}
+    if path == "/api/app-changes":
+        return {"ok": True, "version": VERSION,
+                "changes": [{"version": v, "items": list(x)} for v, x in changes.APP_CHANGES]}
+    if path == "/api/app-update":
+        lib = STATE.catalog().get("library")
+        selfupdate._need(lib)
+        return _job("app-update", "", lambda: selfupdate.download(lib))
+    if path == "/api/app-update-run":
+        r = selfupdate.run(STATE.catalog().get("library"), open_external)
+        if r.get("started"):                 # the installer replaces our files: get out of its way
+            threading.Timer(1.5, QUIT.set).start()
+        return r
     if path == "/api/news-dismiss":
         news.dismiss()
         return {"ok": True}

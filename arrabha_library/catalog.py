@@ -50,7 +50,7 @@ _EPIC = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
 def _optional_fields(g: dict, store: str) -> tuple[dict, str]:
-    """scope, added, translator, date, lines, reviewed_pct, epic_app, gog_id."""
+    """scope, added, translator, date, lines, reviewed_pct, epic_app, gog_id, enable_ar."""
     out = {}
     scope = g.get("scope", "")
     if scope not in ("", "full", "menus"):
@@ -82,6 +82,10 @@ def _optional_fields(g: dict, store: str) -> tuple[dict, str]:
     if store == "epic" and not ep:
         pass                                # an Epic entry without epic_app: found only through a chosen folder
     out["epic_app"], out["gog_id"] = ep or "", gog
+    en = g.get("enable_ar", "")
+    if en and not _str(en, 1000):
+        return {}, "bad enable_ar"
+    out["enable_ar"] = (en or "").strip()        # how to turn the Arabic on inside the game, after the install
     return out, ""
 
 
@@ -251,9 +255,13 @@ def semver(v) -> tuple | None:
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+MAX_SETUP = 300 << 20            # the app's own installer: at most 300 MiB
+
+
 def library_notice(data, ours: str) -> dict | None:
-    """The catalog's optional "library": {version, url, sha256}: returned only when valid and newer than ``ours``.
-    Shown as a banner with a link; the app never updates itself."""
+    """The catalog's optional "library": {version, url, sha256, download, size, changes_ar}: returned only when valid
+    and newer than ``ours``. A banner links to ``url``; with ``download`` + ``sha256`` + ``size`` the app can also
+    download the installer itself and check it (docs/catalog.md)."""
     lib = data.get("library") if isinstance(data, dict) else None
     if not isinstance(lib, dict):
         return None
@@ -263,7 +271,18 @@ def library_notice(data, ours: str) -> dict | None:
         return None
     if semver(ours) is None or semver(v) <= semver(ours):
         return None
-    return {"version": v, "url": url, "sha256": (sha or "").lower()}
+    out = {"version": v, "url": url, "sha256": (sha or "").lower(), "download": "", "size": 0, "changes_ar": []}
+    dl, size = lib.get("download", ""), lib.get("size")
+    if dl or size is not None:                # all three or nothing: a download without its size + sha256 is ignored
+        if (net.allowed_url(dl) and str(dl).lower().split("?", 1)[0].endswith(".exe") and sha
+                and isinstance(size, int) and not isinstance(size, bool) and 0 < size <= MAX_SETUP):
+            out["download"], out["size"] = dl, size
+        else:
+            log.warning("catalog library download ignored: needs an https .exe on an allowed host, sha256 and size")
+    ch = lib.get("changes_ar")
+    if isinstance(ch, list):
+        out["changes_ar"] = [c.strip() for c in ch[:20] if _str(c, 300)]
+    return out
 
 
 # ---------------------------------------------------------------- signature (docs/catalog.md, "Signature")

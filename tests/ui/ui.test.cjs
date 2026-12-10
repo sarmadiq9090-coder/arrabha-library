@@ -11,11 +11,11 @@ const assert = require("assert");
 const REPO = path.resolve(__dirname, "..", "..");
 const PY = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
 
-async function startDemo() {
+async function startDemo(extra = ["--installed", "click-the-button"]) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arrabha-ui-"));
   const dir = path.join(tmp, "demo");
   const port = String(20000 + Math.floor(Math.random() * 20000));
-  const proc = spawn(PY, [path.join(REPO, "tools", "demo_server.py"), dir, "--port", port, "--installed", "click-the-button"],
+  const proc = spawn(PY, [path.join(REPO, "tools", "demo_server.py"), dir, "--port", port, ...extra],
     {env: Object.assign({}, process.env, {USERPROFILE: path.join(tmp, "user"), HOME: path.join(tmp, "user"),
       PYTHONIOENCODING: "utf-8"}), stdio: ["ignore", "pipe", "pipe"]});
   let log = "";
@@ -69,7 +69,34 @@ const TESTS = {
     assert.match(s.title, /فحص قبل تثبيت/);
     assert.ok(s.buttons.includes("ابدأ التثبيت"), JSON.stringify(s));
     await p.locator("#dlg-actions button.primary").click();
-    await waitFor(p, () => [...document.querySelectorAll(".toast p")].some((x) => /تم تثبيت التعريب/.test(x.textContent)), "installed toast", 15000);
+    // this translation needs one step inside the game (enable_ar): said in a window right after the install
+    await waitFor(p, () => document.getElementById("dlg").open && /تمّ تثبيت تعريب/.test(document.getElementById("dlg-title").textContent),
+      "installed + how to enable", 15000);
+    assert.match(await p.textContent("#dlg-body"), /خطوة أخيرة[\s\S]*Language/);
+    await p.locator("#dlg-actions button.primary").click(); await p.waitForTimeout(200);
+    assert.ok(!(await dlgState(p)).open);
+  },
+  async "help: every question opens, and the window closes"(p) {
+    await p.click("#help");
+    await waitFor(p, () => document.getElementById("dlg").open, "help dialog");
+    assert.match((await dlgState(p)).title, /مساعدة/);
+    const n = await p.locator("#dlg-body details.faq").count();
+    assert.ok(n >= 8, "questions: " + n);
+    await p.locator("#dlg-body details.faq summary").nth(2).click();
+    assert.ok(await p.locator("#dlg-body details.faq").nth(2).evaluate((d) => d.open));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    assert.ok(!(await dlgState(p)).open);
+  },
+  async "storage: the backups stay, a cache can be cleaned"(p) {
+    await p.click("#storage");
+    await waitFor(p, () => document.getElementById("dlg").open && document.querySelector(".store-list"), "storage dialog");
+    const rows = await p.locator(".store-list li").allTextContents();
+    assert.ok(rows.some((t) => /النسخة الاحتياطية/.test(t) && /تبقى/.test(t)), JSON.stringify(rows));
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+  },
+  async "a Game Pass copy is explained on its card"(p) {
+    const t = await p.locator('.card[data-id="sardoinky"] .result').first().textContent();
+    assert.match(t, /Game Pass/);
   },
   async "download only shows the numbered manual steps"(p) {
     const card = p.locator('.card[data-id="prison-architect"]').first();
@@ -91,8 +118,28 @@ const TESTS = {
   },
 };
 
-(async () => {
-  const demo = await startDemo();
+/* a second demo: the app announces a newer version of itself, and no game of the library is on this PC */
+const TESTS2 = {
+  async "nothing of the library on this PC: the reasons and what to do"(p) {
+    await waitFor(p, () => !document.getElementById("nogames").hidden, "no-games screen");
+    const t = await p.textContent("#nogames");
+    assert.match(t, /Game Pass/); assert.match(t, /ساردوينكي/);
+    assert.ok(await p.locator("#mine").isHidden());
+  },
+  async "the app's update: downloaded, checked, then the folder (unsigned catalog)"(p) {
+    await p.locator("#banners button", {hasText: "ما الجديد فيه"}).click();
+    await waitFor(p, () => document.getElementById("dlg").open, "changes");
+    await p.click("#dlg-x"); await p.waitForTimeout(200);
+    await p.locator('#banners [data-act="appupdate"]').click();
+    await waitFor(p, () => document.getElementById("dlg").open && /التحديث جاهز/.test(document.getElementById("dlg-title").textContent),
+      "update ready", 15000);
+    assert.ok((await dlgState(p)).buttons.includes("افتح المجلد"));
+    await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+  },
+};
+
+async function run(tests, extra) {
+  const demo = await startDemo(extra);
   const browser = await chromium.launch();
   const page = await browser.newPage({viewport: {width: 1100, height: 850}, locale: "ar"});
   const errors = [];
@@ -100,7 +147,10 @@ const TESTS = {
   let failed = 0;
   try {
     await page.goto(demo.url); await page.waitForTimeout(1500);
-    for (const [name, fn] of Object.entries(TESTS)) {
+    if (extra) {                                        // the first-run guide of this fresh demo
+      await page.locator("#dlg-actions button.primary").click(); await page.waitForTimeout(300);
+    }
+    for (const [name, fn] of Object.entries(tests)) {
       try { await fn(page); console.log("ok   " + name); }
       catch (e) {
         failed++; console.log("FAIL " + name + "\n     " + (e && e.message));
@@ -112,6 +162,12 @@ const TESTS = {
   } finally {
     await browser.close(); demo.stop();
   }
+  return failed;
+}
+
+(async () => {
+  const failed = await run(TESTS) + await run(TESTS2, ["--installed", "", "--no-games", "--app-update"]);
   console.log(failed ? failed + " failed" : "all passed");
   process.exit(failed ? 1 : 0);
 })();
+

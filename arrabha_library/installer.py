@@ -472,7 +472,14 @@ def status(game: dict) -> dict:
                            catalog_build="، ".join(game.get("tested_builds") or [game.get("build_id", "")]))
         return out
     if not loc:
-        return {**base, "state": "no_game", "can_choose": bool(game.get("detect"))}
+        out = {**base, "state": "no_game", "can_choose": bool(game.get("detect"))}
+        try:
+            gp = stores.gamepass_dir(game)
+        except OSError:
+            gp = ""
+        if gp:                                # a Game Pass / Microsoft Store copy: said, never installed into
+            out.update(stores.gamepass_info(game, gp))
+        return out
     if hand_installed(game, loc):
         return {**base, "state": "hand_installed", "message_ar": HAND_AR}
     mods = other_mods(game, loc)

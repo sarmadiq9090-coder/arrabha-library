@@ -48,6 +48,10 @@ function icon(name) {
   return s;
 }
 function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " ميغابايت"; }
+function size(n) {                       // small files too: never «0.0 ميغابايت»
+  if (n >= 1048576) return mb(n);
+  return n >= 1024 ? Math.round(n / 1024) + " كيلوبايت" : "أقل من 1 كيلوبايت";
+}
 function safeHttps(u) {
   try { const x = new URL(u); return x.protocol === "https:" ? x.href : ""; } catch (e) { return ""; }
 }
@@ -148,6 +152,10 @@ async function load(opts = {}) {
   const fk = document.activeElement && document.activeElement !== document.body && !$("dlg").open ? focusKey(document.activeElement) : null;
   render();
   if (!guideShown && s.settings && !s.settings.guide_done && !opts.quiet && !DEEP.get("confirm-remove")) { guideShown = true; guide(); }
+  else if ((s.app_news || []).length && !sessionStorage.getItem("arrabha-app-news") && !opts.quiet && !$("dlg").open) {
+    sessionStorage.setItem("arrabha-app-news", "1");
+    appNewsDialog(s.app_news);
+  }
   if (fk && !document.activeElement.isConnected || fk && document.activeElement === document.body) restoreFocus(fk);
   if (resume) poll(s.job.id, s.games.find((g) => g.id === s.job.game) || null);
   if (s.catalog.stale && !opts.refresh) load({refresh: true});      // first paint from the cache, then the network
@@ -185,17 +193,25 @@ function render() {
     button: el("button", {type: "button", class: "ghost", text: "حاول مرة أخرى", onclick: () => load({refresh: true})})});
   if (c.warning_ar) bs.push({cls: "warn", text: c.warning_ar});
   if (c.library) {
-    bs.push({text: "إصدار جديد من «مكتبة عرّبها» متاح: " + c.library.version + ". نزّله من صفحته الرسمية.",
-      button: el("button", {type: "button", class: "secondary", text: "افتح صفحة التنزيل",
-        onclick: () => api("/api/open-page", {url: c.library.url})})});
+    const lib = c.library;
+    bs.push({text: "الإصدار " + lib.version + " من «مكتبة عرّبها» متاح الآن." + (lib.download ? "" : " نزّله من صفحته الرسمية."),
+      button: el("span", {class: "bbtns"},
+        lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", text: "نزّل التحديث (" + size(lib.size) + ")",
+          onclick: () => appUpdate(lib)}) : null,
+        (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
+        el("button", {type: "button", class: lib.download ? "ghost" : "secondary", text: "افتح صفحة التنزيل",
+          onclick: () => api("/api/open-page", {url: lib.url})}),
+        el("div", {class: "progress", "data-progress": APP_JOB, hidden: true}))});
   }
   for (const r of s.recovered || []) {
     bs.push({cls: r.ok ? "" : "bad", text: r.ok ? "كانت عملية سابقة قد انقطعت، فأكملناها وأرجعنا اللعبة إلى حالة سليمة. " + (r.message_ar || "") : (r.message_ar || "عملية سابقة لم تكتمل.")});
   }
   if ((s.news || []).length) {
     const ups = s.news.filter((x) => x.kind === "update").map((x) => x.name_ar);
-    const fresh = s.news.filter((x) => x.kind !== "update").map((x) => x.name_ar);
+    const undone = s.news.filter((x) => x.kind === "reverted" || x.kind === "game_updated").map((x) => x.name_ar);
+    const fresh = s.news.filter((x) => x.kind === "owned_new").map((x) => x.name_ar);
     const parts = [];
+    if (undone.length) parts.push("توقّف التعريب في " + undone.join("، ") + " لأن Steam حدّث اللعبة أو أرجع ملفاتها؛ تجد الحل على بطاقتها");
     if (ups.length) parts.push("تحديث لتعريب: " + ups.join("، "));
     if (fresh.length) parts.push("تعريب جديد للعبة عندك: " + fresh.join("، "));
     bs.push({cls: "news", text: parts.join(". ") + ".",
@@ -210,6 +226,7 @@ function render() {
   $("mine-grid").replaceChildren(...mine.map((g) => card(g, "m")));
   $("all-grid").replaceChildren(...rest.map((g) => card(g, "a")));
   $("all-h").textContent = mine.length ? "تعريبات أخرى" : "كل التعريبات";
+  noGames(s);
   $("all").hidden = rest.length === 0 && s.games.length > 0;
   $("count").textContent = s.query ? (s.games.length ? s.games.length + " نتيجة" : "لا نتائج") : (s.games.length ? s.games.length + " تعريب" : "");
   const ready = mine.some((g) => g.status.state === "ready");
@@ -352,6 +369,159 @@ function whatsNewDialog() {
 }
 $("whatsnew").addEventListener("click", whatsNewDialog);
 
+/* ---------------------------------------------------------------- no game of the library on this PC */
+function noGames(s) {
+  const box = $("nogames");
+  const none = !s.query && s.games.length > 0 && !s.games.some((g) => g.mine) && !s.catalog.error_ar
+    && !$("show").value && !$("scope").value;
+  box.hidden = !none;
+  if (!none) { box.replaceChildren(); return; }
+  const gp = s.games.filter((g) => g.status && g.status.gamepass).map((g) => g.name_ar);
+  const ul = el("ul", {class: "why-list"},
+    el("li", {}, el("strong", {text: "اللعبة غير مثبّتة بعد: "}), document.createTextNode("ثبّتها من Steam ثم اضغط «ابحث مرة أخرى».")),
+    el("li", {}, el("strong", {text: "اللعبة في مجلد آخر أو على قرص آخر: "}),
+      document.createTextNode("في بطاقة اللعبة اضغط زر النقاط (⋯) ثم «حدّد مجلد اللعبة».")),
+    el("li", {}, el("strong", {text: "نسخة Game Pass أو متجر مايكروسوفت: "}),
+      document.createTextNode("لا يُثبَّت عليها التعريب، لأن ويندوز يحمي ملفاتها" + (gp.length ? ". وجدنا منها: " + gp.join("، ") : "") + ".")),
+    el("li", {}, el("strong", {text: "لعبتك ليست في المكتبة بعد: "}), document.createTextNode("اطلب تعريبها، ونعرّب الأكثر طلباً أولاً.")));
+  box.replaceChildren(
+    el("h2", {id: "nogames-h", text: "لم نجد على هذا الحاسوب لعبة لها تعريب هنا"}),
+    el("p", {text: "التعريبات كلها تحت. هذه أسباب شائعة لعدم ظهور لعبتك، وما تفعله في كل حالة:"}), ul,
+    el("div", {class: "acts"},
+      el("button", {type: "button", class: "primary", text: "ابحث مرة أخرى", onclick: () => load({refresh: true})}),
+      el("button", {type: "button", class: "secondary", text: "اطلب تعريب لعبة", onclick: () => requestGame("")}),
+      el("button", {type: "button", class: "ghost", text: "مساعدة", onclick: () => helpDialog("notfound")})));
+}
+
+/* ---------------------------------------------------------------- help */
+const HELP = [
+  ["install", "كيف أثبّت تعريباً؟", [
+    "ابحث عن لعبتك، ثم اضغط «ثبّت التعريب» على بطاقتها.",
+    "نفحص أولاً: هل اللعبة مغلقة؟ هل تكفي المساحة؟ ثم نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير.",
+    "بعد التثبيت شغّل اللعبة كالعادة. إن احتاجت خطوة منك لتظهر العربية نخبرك بها."]],
+  ["notfound", "لماذا لا تظهر لعبتي في «ألعابك المتوافقة»؟", [
+    "اللعبة غير مثبّتة، أو مثبّتة في مجلد لا نعرفه: افتح بطاقتها، اضغط زر النقاط (⋯)، ثم «حدّد مجلد اللعبة».",
+    "نسخة Game Pass أو متجر مايكروسوفت لا تُدعم (انظر السؤال التالي).",
+    "إن لم تكن اللعبة في المكتبة أصلاً فاضغط «اطلب تعريب لعبة»."]],
+  ["gamepass", "عندي اللعبة من Game Pass أو متجر مايكروسوفت", [
+    "ويندوز يحمي ملفات هذه النسخ فلا يمكن تعديلها، وهي تختلف عن نسخة Steam التي صُنع لها التعريب.",
+    "لذلك لا نثبّت التعريب عليها كي لا تتلف اللعبة. التعريب يعمل مع نسخة Steam (أو المتجر المكتوب على البطاقة)."]],
+  ["reverted", "رجعت اللعبة إلى الإنجليزية (تحدّثت اللعبة أو أعاد Steam الملفات)", [
+    "حين يحدّث Steam اللعبة أو تختار «التحقق من سلامة الملفات» قد يعيد ملفات اللعبة الأصلية مكان التعريب.",
+    "اضغط «أعد تثبيت التعريب» على بطاقة اللعبة. إن تحدّثت اللعبة فأزل التعريب أولاً ثم ثبّته من جديد.",
+    "إن فعّلت «التشغيل مع ويندوز» من الإعدادات نخبرك بتنبيه حين يحدث هذا."]],
+  ["antivirus", "نبّهني برنامج الحماية أو اختفى ملف", [
+    "بعض برامج الحماية تظن خطأً أن ملفات التعريب خطرة. لا تُطفئ الحماية.",
+    "اضغط «افتح أمان Windows» على البطاقة، ثم استرجع الملف من «سجل الحماية»، ثم اضغط «أعد المحاولة»."]],
+  ["manual", "التثبيت اليدوي (بدون البرنامج)", [
+    "من زر النقاط (⋯) اختر «نزّل الملف فقط»، ثم اضغط «خطوات التثبيت اليدوي».",
+    "تظهر لك أربع خطوات مع زرّين: واحد يفتح الملف المنزّل، وآخر يفتح مجلد اللعبة. انسخ محتوى الملف إلى مجلد اللعبة.",
+    "التثبيت من داخل البرنامج أفضل: يحفظ نسخة احتياطية وتزيله بضغطة."]],
+  ["remove", "كيف أزيل التعريب أو ألعب بالإنجليزية؟", [
+    "«أزل التعريب» يرجع ملفات اللعبة الأصلية كما كانت.",
+    "«عطّل التعريب» يوقفه دون حذفه، و«فعّل» يعيده. و«العب بالإنجليزية هذه المرة» يعيده وحده بعد إغلاق اللعبة."]],
+  ["page", "لماذا يفتح بعض التعريبات المتصفح؟", [
+    "هذه التعريبات تُثبَّت بمثبّت خاص أو إضافة داخل اللعبة، والبرنامج لا يشغّل ملفات التعريب المنزّلة أبداً حفاظاً على أمانك.",
+    "لذلك نفتح صفحة التعريب وفيها الخطوات."]],
+  ["storage", "كم يأخذ البرنامج من مساحة؟", [
+    "النسخ الاحتياطية لملفات ألعابك الأصلية تبقى ما دام التعريب مثبّتاً، وتُحذف حين تزيله.",
+    "من «مساحة التخزين» أسفل الصفحة ترى كل شيء وتنظّف ما لا يلزم بضغطة."]],
+  ["stuck", "لم أجد حلاً", [
+    "اضغط «أنشئ ملف تشخيص» أسفل الصفحة وأرسله لنا مع وصف المشكلة. لا يحوي اسمك ولا ملفاتك الشخصية."]],
+];
+async function helpDialog(open) {
+  const items = HELP.map(([key, q, lines]) => {
+    const d = el("details", {class: "faq", "data-key": key}, el("summary", {text: q}),
+      ...lines.map((t) => el("p", {text: t})));
+    if (key === open) d.open = true;
+    return d;
+  });
+  const v = await dialog("مساعدة", [el("p", {class: "soft", text: "اضغط على سؤال لترى جوابه."}), ...items,
+    el("div", {class: "acts"},
+      el("button", {type: "button", class: "ghost", text: "ما الجديد في المكتبة", onclick: () => appChangesDialog()}),
+      el("button", {type: "button", class: "ghost", text: "مساحة التخزين", onclick: () => storageDialog()}),
+      el("button", {type: "button", class: "ghost", text: "أنشئ ملف تشخيص", onclick: () => diagnosticsFlow()}))],
+    [{text: "إغلاق", value: true, cls: "primary"}]);
+  $("dlg").classList.add("wide");
+  if (open) { const d = $("dlg-body").querySelector(`[data-key="${CSS.escape(open)}"]`); if (d) d.scrollIntoView({block: "nearest"}); }
+  return v;
+}
+$("help").addEventListener("click", () => helpDialog());
+
+/* ---------------------------------------------------------------- «ما الجديد في المكتبة» (the app itself) */
+function changesList(groups) {
+  const out = [];
+  for (const g of groups) {
+    out.push(el("h3", {}, document.createTextNode("الإصدار "), el("bdi", {dir: "ltr", text: g.version})));
+    const ul = el("ul", {class: "changes"});
+    for (const t of g.items) ul.append(el("li", {text: t}));
+    out.push(ul);
+  }
+  return out;
+}
+async function appChangesDialog() {
+  const r = await api("/api/app-changes", {});
+  if (!r.changes) { okOrToast(r); return; }
+  dialog("ما الجديد في مكتبة عرّبها", [el("p", {class: "soft"}, document.createTextNode("إصدارك الآن: "), el("bdi", {dir: "ltr", text: r.version})),
+    ...changesList(r.changes)], [{text: "حسناً", value: true, cls: "primary"}]);
+}
+function appNewsDialog(groups) {
+  return dialog("حُدّثت مكتبة عرّبها", [el("p", {text: "هذا ما تغيّر في الإصدار الجديد:"}), ...changesList(groups)],
+    [{text: "رائع", value: true, cls: "primary"}], {focus: "primary"});
+}
+
+/* ---------------------------------------------------------------- the app's own update */
+const APP_JOB = "__app";
+function libChanges(lib) {
+  dialog("ما الجديد في الإصدار " + lib.version, changesList([{version: lib.version, items: lib.changes_ar}]),
+    [{text: "حسناً", value: true, cls: "primary"}]);
+}
+async function appUpdate(lib) {
+  const r = await runJob("/api/app-update", {id: APP_JOB, name_ar: "مكتبة عرّبها"});
+  if (!r || r._bad || !r.app_update) return;
+  const runs = !!r.can_run;
+  const v = await dialog("التحديث جاهز", [
+    el("p", {text: "نزّلنا الإصدار " + lib.version + " وتحققنا من أنه الملف الصحيح (بصمته تطابق الفهرس)."}),
+    el("p", {text: runs ? "اضغط «ثبّت الآن»: نغلق المكتبة ونفتح المثبّت، فاضغط فيه «التالي» حتى ينتهي. تعريباتك المثبّتة تبقى كما هي."
+      : "اضغط «افتح المجلد»، ثم أغلق المكتبة وافتح الملف المنزّل واضغط فيه «التالي» حتى ينتهي. تعريباتك المثبّتة تبقى كما هي."})],
+    [{text: "لاحقاً", value: false}, {text: runs ? "ثبّت الآن" : "افتح المجلد", value: true, cls: "primary"}], {focus: "primary"});
+  if (!v) return;
+  const x = await api("/api/app-update-run", {});
+  if (!x.ok) { okOrToast(x); return; }
+  if (x.started) {
+    document.body.replaceChildren(el("main", {class: "closed"}, el("h1", {class: "brand", text: "يُثبَّت التحديث الآن"}),
+      el("p", {text: "أغلقنا المكتبة. أكمل خطوات المثبّت، ثم افتح مكتبة عرّبها من قائمة ابدأ."})));
+    setTimeout(() => window.close(), 1200);
+  } else toast("فتحنا المجلد. الملف اسمه " + x.file + ".");
+}
+
+/* ---------------------------------------------------------------- storage */
+async function storageDialog() {
+  const r = await api("/api/storage", {});
+  if (!r.rows) { okOrToast(r); return; }
+  const list = el("ul", {class: "store-list"});
+  for (const row of r.rows) {
+    const li = el("li", {}, el("div", {}, el("strong", {text: row.label_ar}), el("small", {class: "soft", text: row.why_ar})),
+      el("bdi", {class: "size", dir: "rtl", text: size(row.bytes)}));
+    if (row.clean) li.append(el("button", {type: "button", class: "ghost", text: "احذف", "aria-label": "احذف: " + row.label_ar, onclick: async (e) => {
+      if (row.kind === "versions" && !await confirmDanger("حذف النسخة السابقة", [row.why_ar], "احذفها")) { storageDialog(); return; }
+      e.target.disabled = true;
+      const x = await api("/api/storage-clean", {kind: row.kind, id: row.id || ""});
+      toast(x.message_ar || "تمّ.", !x.ok);
+      storageDialog();
+    }}));
+    else li.append(el("span", {class: "small soft keep", text: "تبقى"}));
+    list.append(li);
+  }
+  dialog("مساحة التخزين", [
+    el("p", {}, document.createTextNode("يحفظ البرنامج على جهازك "), el("bdi", {dir: "rtl", text: size(r.total)}),
+      document.createTextNode(" في مجلد بياناته. ما عليه «احذف» آمن حذفه.")),
+    r.rows.length ? list : el("p", {class: "soft", text: "لا شيء محفوظ الآن."}),
+    el("button", {type: "button", class: "linkish", text: "افتح مجلد بيانات البرنامج", onclick: () => api("/api/open-data-folder", {}).then(okOrToast)})],
+    [{text: "إغلاق", value: true, cls: "primary"}]);
+}
+$("storage").addEventListener("click", storageDialog);
+
 /* ---------------------------------------------------------------- before / after gallery */
 function shotSrc(g, n, side) { return "/api/shot/" + encodeURIComponent(g.id) + "/" + n + "/" + side + "?t=" + encodeURIComponent(TOKEN); }
 function gallery(g) {
@@ -457,8 +627,8 @@ function card(g, grid) {
   const cp = compatLine(g, st);
   if (cp) body.append(cp);
   if (g.install === "page") body.append(el("p", {class: "pagewhy small", text: "هذا التعريب يُثبَّت بطريقة خاصة (مثبّت أو إضافة داخل اللعبة)، "
-    + "والبرنامج لا يشغّل ملفات منزّلة أبداً حفاظاً على أمانك. لذلك نفتح لك صفحته في المتصفح وفيها الخطوات."}));
-  if (st.message_ar) body.append(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) ? "warn" : "bad"), text: st.message_ar}));
+    + "والبرنامج لا يشغّل ملفات التعريب المنزّلة أبداً حفاظاً على أمانك. لذلك نفتح لك صفحته في المتصفح وفيها الخطوات."}));
+  if (st.message_ar) body.append(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) || st.gamepass ? "warn" : "bad"), text: st.message_ar}));
   if (st.check_ar) body.append(el("p", {class: "result bad", text: st.check_ar}));
   const nt = NOTICE[g.id];
   if (nt) {
@@ -580,8 +750,12 @@ function detailsDialog(g, st) {
     for (const [k, v, dir] of stf) dl.append(el("dt", {text: k}), el("dd", {}, el("bdi", {dir: dir || null, text: v})));
     out.push(dl);
   }
-  if (st.message_ar) out.push(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) ? "warn" : "bad"), text: st.message_ar}));
+  if (st.message_ar) out.push(el("p", {class: "result " + (["hand_installed", "other_mods"].includes(st.state) || st.gamepass ? "warn" : "bad"), text: st.message_ar}));
   if (st.check_ar) out.push(el("p", {class: "result bad", text: st.check_ar}));
+  if (st.gamepass) {
+    out.push(el("p", {text: st.gamepass_why_ar}));
+    out.push(el("dl", {class: "kv"}, el("dt", {text: "مجلد نسخة Game Pass"}), el("dd", {}, el("bdi", {dir: "ltr", text: st.gamepass_dir}))));
+  }
   if (st.update_available && (g.changes_ar || []).length) {
     const ul = el("ul", {class: "changes"});
     for (const c of g.changes_ar) ul.append(el("li", {text: c}));
@@ -614,6 +788,7 @@ function detailsDialog(g, st) {
     for (const [k, v, dir] of facts) dl.append(el("dt", {text: k}), el("dd", {}, el("bdi", {dir: dir || null, text: v})));
     out.push(dl);
   }
+  if (g.enable_ar) out.push(el("div", {class: "enable"}, el("strong", {text: "لتظهر العربية داخل اللعبة"}), el("p", {text: g.enable_ar})));
   if (g.note_ar) out.push(el("p", {text: g.note_ar}));
   if (g.toggle_hint) out.push(el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")));
   if ((g.shots || []).length) out.push(el("button", {type: "button", class: "secondary", text: "صور قبل التعريب وبعده (" + g.shots.length + ")", onclick: () => gallery(g)}));
@@ -833,7 +1008,11 @@ async function poll(id, g, again) {
       const bad = (j.state !== "done" || r.ok === false) && r.code !== "cancelled";
       await load({quiet: true});
       const text = r.message_ar || (bad ? "لم تكتمل العملية." : "تمّ.");
-      if (g && r.code === "antivirus") avNotice(g, text, again);
+      if (g && !bad && g.enable_ar && ["install", "reinstall", "update"].includes(j.kind)) {
+        dialog("تمّ تثبيت تعريب «" + g.name_ar + "»", [el("p", {text: text}),
+          el("div", {class: "enable"}, el("strong", {text: "خطوة أخيرة لتظهر العربية داخل اللعبة"}), el("p", {text: g.enable_ar}))],
+          [{text: "فهمت", value: true, cls: "primary"}], {focus: "primary"});
+      } else if (g && r.code === "antivirus") avNotice(g, text, again);
       else if (again && ["steam_running", "steam_busy", "game_running", "tasklist", "network"].includes(r.code)) {
         toast(text, true, {text: "أعد المحاولة", run: again});     // close Steam / reconnect, then one press
       } else toast(text, bad);

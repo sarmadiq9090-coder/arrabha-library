@@ -9,11 +9,14 @@
 * قبل الكتابة نحفظ نسخة احتياطية من كل ملف سيُستبدل، ونكتب سجلّاً بكل ما نفعله؛ وإن انقطع التثبيت أرجعنا اللعبة
   إلى ما كانت عليه عند التشغيل التالي.
 * الإزالة تُرجع ملفات اللعبة الأصلية، ولا تحذف ملفاً تغيّر بعد التثبيت (تخبرك باسمه).
-* لا يعمل التثبيت أو الإزالة وSteam أو اللعبة تعمل.
+* لا يعمل التثبيت أو الإزالة واللعبة تعمل، أو وSteam يحدّثها (يمكن أن يبقى Steam مفتوحاً).
 * «عطّل التعريب» يُرجع اللعبة إلى أصلها ويحفظ ملفات التعريب جانباً، و«فعّل» يعيدها دون تنزيل.
 * «ارجع للنسخة السابقة» بعد أي تحديث للتعريب، دون إنترنت.
 * «تبنَّ التعريب» لتعريب ثبّتّه يدوياً من قبل، و«أنشئ ملف تشخيص» تراجعه كاملاً قبل حفظه ولا يُرسل تلقائياً.
-* لا يشغّل البرنامج أي ملف نزّله، أبداً.
+* لا يشغّل البرنامج أي ملف تعريب نزّله، أبداً. الملف الوحيد الذي قد يشغّله هو مثبّت تحديثه هو، حين تضغط «ثبّت الآن»،
+  وبعد التحقق من بصمته في الفهرس الموقّع (وإن لم يكن الفهرس موقّعاً يفتح لك المجلد فقط).
+* يخبرك إن أعاد Steam ملفات لعبة إلى الإنجليزية، ويكتشف نسخ Game Pass ومتجر مايكروسوفت ويشرح لماذا لا يُثبَّت
+  عليها التعريب. وفيه صفحة «مساعدة» وشاشة «مساحة التخزين».
 
 التشغيل: `python -m arrabha_library` (تفتح نافذة Edge خاصة بالبرنامج).
 
@@ -29,15 +32,17 @@ python -m arrabha_library                 # server on 127.0.0.1 + an Edge --app 
 python -m arrabha_library --no-browser --port 8765
 python -m arrabha_library --restore-all [result.json]    # remove every installed translation (uninstaller step)
 python -m pytest -q tests                 # or: python -m unittest discover -s tests
-python tools/demo_server.py <new-folder> [--slow]        # the UI on fake data only
+python tools/demo_server.py <new-folder> [--slow] [--no-games --installed ""] [--app-update]   # the UI on fake data only
 python tools/build_installer.py [--iss-only]             # Inno Setup per-user installer (needs ISCC.exe)
 python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]   # fail on any entry the app would skip, a bad zip, sha256/size or removal list
 ```
 
 Env (tests / demos): `ARRABHA_LIBRARY_CATALOG` (URL or file), `ARRABHA_STEAM_LIBS` (os.pathsep-separated library
-roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibrary`), `ARRABHA_LIBRARY_EDGE=none`.
+roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibrary`), `ARRABHA_LIBRARY_EDGE=none`,
+`ARRABHA_XBOX_DIRS` (Game Pass / Microsoft Store roots instead of `<drive>:\XboxGames`).
 
 Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `net.py`, `counts.py`, `jobs.py`,
-`covers.py`, `diagnostics.py`, `server.py`, `launcher.py`, `web/`), `tests/`, `tools/`, `docs/` (catalog format, screenshots in `docs/shots/`).
+`covers.py`, `diagnostics.py`, `stores.py` (Epic / GOG / Game Pass), `storage.py`, `selfupdate.py`, `changes.py`
+(«ما الجديد في المكتبة»: add the new version on top), `news.py`, `server.py`, `launcher.py`, `web/`), `tests/`, `tools/`, `docs/` (catalog format, screenshots in `docs/shots/`).
 
 Fonts: Lalezar and Mada, SIL Open Font License 1.1 (`arrabha_library/web/fonts/OFL-*.txt`).

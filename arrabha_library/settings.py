@@ -13,7 +13,8 @@ from .common import LibraryError, home, is_reparse, write_json
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ArrabhaLibrary"
 DEFAULTS = {"theme": "auto", "font": 0, "download_dir": "", "autostart": False, "guide_done": False,
-            "seen_versions": None, "last_open": "", "last_background": "", "known_games": None}
+            "seen_versions": None, "last_open": "", "last_background": "", "known_games": None,
+            "alerted": None, "last_version": ""}
 _LOCK = threading.RLock()
 
 

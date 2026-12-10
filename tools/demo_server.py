@@ -1,10 +1,13 @@
 r"""A demo of the app on FAKE data only (screenshots, manual tries): a fake Steam library, local translation zips and
 a local catalog in ``<dir>``; never a real game.
 
-    python tools/demo_server.py <dir> [--port N] [--slow] [--start-install ID] [--broken-catalog]
+    python tools/demo_server.py <dir> [--port N] [--slow] [--start-install ID] [--broken-catalog] [--no-games]
+                                      [--app-update]
 
 ``--slow``: the (local) download reports progress slowly, so a card can be seen mid-install.
 ``--start-install ID``: start that install through the API right after the server is up (a page opened then shows it).
+``--no-games``: none of the games is "on this PC" (the «لم نجد على هذا الحاسوب» screen); use with ``--installed ""``.
+``--app-update``: the catalog announces a newer app with a (fake, local) installer download.
 """
 from __future__ import annotations
 
@@ -32,7 +35,8 @@ GAMES = [
       "lines": 4120, "reviewed_pct": 100,
       "tested_builds": ["100", "98"], "known_issues_ar": ["بعض نصوص لوحة الإعدادات ما زالت بالإنجليزية.",
                                                           "الخط العربي أصغر قليلاً في شاشة الرسائل."],
-      "note_ar": "كل نصوص اللعبة والقوائم بالعربية. الخط يدعم التشكيل."}),
+      "note_ar": "كل نصوص اللعبة والقوائم بالعربية. الخط يدعم التشكيل.",
+      "enable_ar": "من القائمة الرئيسية افتح Settings ثم Language واختر «العربية»."}),
     ("click-the-button", "999100002", "ClickTheButton", "55", "55", "اضغط الزر", "Click The Button",
      {"note_ar": "تعريب القوائم والحوارات."}),
     ("prison-architect", "999100003", "PrisonArchitect", "9001", "8800", "مهندس السجون", "Prison Architect",
@@ -45,7 +49,10 @@ GAMES = [
 EPIC = ("epic-demo", "EpicDemoApp", "EpicDemo", "لعبة إيبك التجريبية", "Epic Demo")
 
 
-def make(root: Path) -> dict:
+SETUP = b"MZ demo installer, never run"
+
+
+def make(root: Path, no_games: bool = False, app_update: bool = False) -> dict:
     if root.exists():
         if not (root / ".arrabha-library-demo").is_file():
             raise SystemExit(f"refusing to reuse {root}: not a demo folder made by this tool (pick a new path)")
@@ -56,8 +63,9 @@ def make(root: Path) -> dict:
     (lib / "common").mkdir(parents=True)
     cat.mkdir(parents=True)
     games = []
+    (root / "xbox" / "Sardoinky" / "Content").mkdir(parents=True)     # a Game Pass copy (fake XboxGames folder)
     for gid, appid, folder, gbuild, cbuild, ar, en, extra in GAMES:
-        if folder:
+        if folder and not no_games:
             d = lib / "common" / folder
             (d / "Data").mkdir(parents=True)
             (d / f"{folder}.exe").write_bytes(b"MZ demo, never run")
@@ -87,8 +95,9 @@ def make(root: Path) -> dict:
     (d / f"{folder}.exe").write_bytes(b"MZ demo, never run")
     (d / "Data" / "strings.txt").write_bytes(b"english")
     (root / "epic").mkdir()
-    (root / "epic" / "demo.item").write_text(json.dumps({"AppName": app, "DisplayName": en, "InstallLocation": str(d)}),
-                                             encoding="utf-8")
+    if not no_games:
+        (root / "epic" / "demo.item").write_text(json.dumps({"AppName": app, "DisplayName": en, "InstallLocation": str(d)}),
+                                                 encoding="utf-8")
     z = cat / f"{gid}.zip"
     with zipfile.ZipFile(z, "w") as zf:
         zf.writestr("Data/strings.txt", "عربي".encode())
@@ -100,8 +109,13 @@ def make(root: Path) -> dict:
     games.append({"id": "one-million-coins", "name_ar": "مليون عملة", "name_en": "One Million Coins", "store": "steam",
                   "appid": "999100005", "version": "1.0.0", "install": "page",
                   "page": "https://fastkiwi.app/game-localizations/", "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."})
-    (cat / "catalog.json").write_text(json.dumps({"version": 1, "games": games}, ensure_ascii=False, indent=1),
-                                      encoding="utf-8")
+    top = {"version": 1, "games": games}
+    if app_update:
+        top["library"] = {"version": "9.9.0", "url": "https://fastkiwi.app/", "sha256": hashlib.sha256(SETUP).hexdigest(),
+                          "download": "https://github.com/sarmadiq9090-coder/arrabha-library/releases/download/v9.9.0/"
+                                      "ArrabhaLibrary-Setup-9.9.0.exe", "size": len(SETUP),
+                          "changes_ar": ["مثال: صفحة مساعدة جديدة.", "مثال: تنزيل التحديث من داخل المكتبة."]}
+    (cat / "catalog.json").write_text(json.dumps(top, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"home": root / "home", "lib": root / "lib", "catalog": cat / "catalog.json"}
 
 
@@ -113,11 +127,22 @@ def main() -> int:
     ap.add_argument("--start-install")
     ap.add_argument("--broken-catalog", action="store_true")
     ap.add_argument("--installed", default="click-the-button", help="install this one before serving ('' = none)")
+    ap.add_argument("--no-games", action="store_true")
+    ap.add_argument("--app-update", action="store_true")
     a = ap.parse_args()
-    p = make(Path(a.dir))
+    p = make(Path(a.dir), a.no_games, a.app_update)
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
-                      ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"))
-    from arrabha_library import catalog, installer, jobs, server, steam
+                      ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"),
+                      ARRABHA_XBOX_DIRS=str(Path(a.dir) / "xbox"))
+    from arrabha_library import catalog, installer, jobs, net, server, steam
+    if a.app_update:                     # demo only: the "download" of the installer is local
+        def fake_fetch(url, dest, cap, sha256):
+            for i in range(1, 11):
+                jobs.progress(len(SETUP) * i // 10, len(SETUP))
+                time.sleep(0.05)
+            Path(dest).write_bytes(SETUP)
+            return Path(dest)
+        net.fetch_file = fake_fetch
     steam.tasklist = lambda: '"explorer.exe","1","Console","1","1 K"\n'      # demo only: nothing "runs"
     if a.installed:
         installer.install(next(g for g in catalog.load()["games"] if g["id"] == a.installed))
