@@ -15,12 +15,11 @@ import json
 import os
 import sys
 import unittest
-import zipfile
 from pathlib import Path
 from unittest import mock
 
 from arrabha_library import catalog, ed25519, installer, linereports, selfupdate, server
-from fixtures import APPID, LibCase, make_zip
+from fixtures import APPID, LibCase
 
 REPO = Path(__file__).resolve().parent.parent
 SEED = bytes(range(32))                         # the design's interop seed (never a real key)
