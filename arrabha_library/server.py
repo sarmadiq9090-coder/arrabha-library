@@ -1,12 +1,12 @@
 """The local page server: 127.0.0.1 only, Host / Origin / Sec-Fetch-Site checked on every request, JSON API."""
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import mimetypes
 import os
 import re
-import hmac
 import secrets
 import socket
 import subprocess
@@ -16,12 +16,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import VERSION, catalog, counts, covers, diagnostics, installer, jobs, news, settings
-from .common import LibraryError
+from . import (
+    VERSION,
+    catalog,
+    changes,
+    common,
+    counts,
+    covers,
+    diagnostics,
+    health,
+    installer,
+    jobs,
+    news,
+    popular,
+    selfupdate,
+    settings,
+    storage,
+    transfer,
+)
+from .common import LibraryError, downloads_dir
 
 log = logging.getLogger("arrabha_library")
 WEB = Path(__file__).resolve().parent / "web"
-STATIC = {"app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
+STATIC = {"core.js", "screens.js", "cards.js", "app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
           "fonts/OFL-Lalezar.txt", "fonts/OFL-Mada.txt"}
 CSP = ("default-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -32,23 +49,38 @@ class State:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self.refresh_lock = threading.Lock()
         self.cat: dict | None = None
         self.status: dict[str, dict] = {}
         self.counts: dict[str, int] = {}
         self.recovered: list[dict] = []
         self.whats_new: list[dict] | None = None      # computed once per run, against the last open
+        self.app_news: list[dict] | None = None       # «ما الجديد في المكتبة» after the app was updated: once per run
 
     def catalog(self, refresh: bool = False) -> dict:
+        """The catalog in memory. The network is read only on the first call without a saved copy, or on an
+        explicit refresh, and never while holding ``lock``: a slow connection must not freeze the other requests
+        (images, job progress, an install click) behind it. A stale first paint stays until the page refreshes."""
         with self.lock:
-            if self.cat is None or refresh or self.cat.get("stale"):
-                quick = None if (refresh or self.cat is not None) else catalog.load_cached()
+            if self.cat is not None and not refresh:
+                return self.cat
+            if self.cat is None and not refresh:
+                quick = catalog.load_cached()
                 if quick is not None:
-                    self.cat = quick                     # first paint from the cache; the page then asks to refresh
-                else:
-                    self.cat = catalog.load()
-                    self.status.clear()
-                    threading.Thread(target=self._counts, args=(list(self.cat["games"]),), daemon=True).start()
-            return self.cat
+                    self.cat = quick             # first paint from the cache; the page then asks to refresh
+                    return quick
+        with self.refresh_lock:                  # one network load at a time; the others wait for its result
+            with self.lock:
+                if self.cat is not None and not self.cat.get("stale") and not refresh:
+                    return self.cat
+            cat = catalog.load()
+            with self.lock:
+                self.cat = cat
+                self.status.clear()
+            threading.Thread(target=self._counts, args=(list(cat["games"]),), daemon=True).start()
+            if WARM_COVERS:
+                threading.Thread(target=covers.warm, args=(list(cat["games"]),), daemon=True).start()
+            return cat
 
     def _counts(self, games):
         for g in games:
@@ -91,6 +123,7 @@ class State:
 
 
 STATE = State()
+WARM_COVERS = True                       # tests turn the background picture fetch off
 INTERNAL_AR = "حدث خطأ غير متوقع. أغلق البرنامج وافتحه من جديد ثم حاول مرة أخرى."
 QUIT = threading.Event()                 # set when the app should close (the window closed, or «أغلق البرنامج»)
 DOWNLOADED: dict[str, str] = {}          # gid -> the path of its last saved zip («افتح المجلد» on the card)
@@ -135,7 +168,8 @@ def open_external(target: str) -> None:
     """A link or steam:// URI through Windows' own handler (the default browser / the Steam client). Patched in
     tests. Never an executable path."""
     os.startfile(target)  # noqa: S606 - only https://, steam://rungameid/<digits>, windowsdefender://threat/ and
-    # the folder of the diagnostics file just saved reach here
+    # the folder of the diagnostics file just saved, the download folder, a game folder, the app's data folder, the
+    # folder of a checked app update and steam://store/<digits> reach here
 
 
 def pick_folder(title: str) -> str:
@@ -169,8 +203,11 @@ def _card(g: dict) -> dict:
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
                                  "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
-                                 "zip_url", "sha256", "offline")}
+                                 "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar")}
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
+    if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
+        j = installer.load_journal(g["id"]) or {}
+        out["changed_at"] = str(j.get("time", ""))[:16].replace("T", " ")   # the last install / update / toggle
     out["has_cover"] = bool(covers.candidates(g))
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
@@ -185,6 +222,8 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
     cat = STATE.catalog(refresh)
     if STATE.whats_new is None and cat["games"] and not cat.get("stale"):
         STATE.whats_new = news.open_app(cat["games"])
+    if STATE.app_news is None:
+        STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]
     bad = installer.corrupt_journals()
     j = jobs.busy()
@@ -197,8 +236,148 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "settings": settings.public(),
             "whats_new": STATE.whats_new or [],
             "news": news.pending(),
+            "app_news": STATE.app_news,
             "job": j.view() if j else None,
             "games": [_card(g) for g in games]}
+
+
+def app_news() -> list[dict]:
+    """What changed in the app since the version that last ran here. An app from before this was remembered (the
+    guide was already seen, no version saved) gets this version's list; a first install gets nothing."""
+    s = settings.load()
+    last = s["last_version"]
+    if last == VERSION:
+        return []
+    out = changes.since(last, VERSION) if last else (changes.current(VERSION) if s["guide_done"] else [])
+    try:
+        settings.update(last_version=VERSION)
+    except OSError:
+        pass
+    return out
+
+
+MAX_PATH_CHARS = common.MAX_PATH_CHARS   # names kept here: precheck reads (and tests patch) server.<name>
+long_paths_enabled = common.long_paths_enabled
+
+
+def _not_writable(game_dir: Path, rels: list[str]) -> str:
+    """'' when a file can be created (then deleted) in the game folder and in each existing folder the translation
+    writes into (at most 20); else the first folder that refused, relative to the game folder."""
+    dirs = [game_dir]
+    for r in rels:
+        parent = game_dir.joinpath(*r.split("/")[:-1])
+        if parent not in dirs and parent.is_dir():
+            dirs.append(parent)
+    for d in dirs[:20]:
+        probe = d / f".arrabha-write-test-{secrets.token_hex(4)}"
+        try:
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError:
+            try:
+                probe.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return "." if d == game_dir else d.relative_to(game_dir).as_posix()
+    return ""
+
+
+def precheck(g: dict) -> dict:
+    """«الفحص قبل التثبيت»: read only. Each check {key, ok: True|False|None (a warning), text_ar, fix_ar}; ``ready``
+    when nothing blocks (a version warning still needs the card's confirm box)."""
+    from . import steam
+    checks = []
+
+    def add(key, ok, text, fix=""):
+        checks.append({"key": key, "ok": ok, "text_ar": text, "fix_ar": fix})
+    loc = installer.locate(g)
+    if not loc:
+        add("game", False, "لم نجد اللعبة على هذا الحاسوب.", "ثبّت اللعبة من Steam أو اضغط «حدّد مجلد اللعبة».")
+        return {"ok": True, "ready": False, "checks": checks}
+    add("game", True, "وجدنا اللعبة على هذا الحاسوب.")
+    tested = g.get("tested_builds") or ([g["build_id"]] if g.get("build_id") else [])
+    m = installer.build_match(g, loc)
+    if m is True:
+        add("build", True, f"متوافق مع إصدار لعبتك ({loc['buildid']}).")
+    elif m is False:
+        add("build", None, f"لم يُختبر على إصدار لعبتك ({loc['buildid']}). اختُبر على: {'، '.join(tested)}.",
+            "غالباً يعمل. إن أردت المتابعة فاختر خانة الموافقة على البطاقة.")
+    else:
+        add("build", None, "إصدار اللعبة غير معروف، فلا نستطيع مقارنته بالإصدار الذي اختُبر عليه التعريب.")
+    out = steam.tasklist()
+    if out is None:
+        add("running", False, steam.TASKLIST_AR, "أعد تشغيل الحاسوب ثم حاول مرة أخرى.")
+    else:
+        names = sorted(e for e in steam.exe_names(Path(loc["dir"])) if f'"{e}"' in out)
+        if names:
+            add("running", False, "اللعبة تعمل الآن (" + "، ".join(names) + ").", "أغلق اللعبة ثم اضغط «أعد الفحص».")
+        elif loc["source"] == "steam" and '"steam.exe"' in out:
+            ss = steam.steam_state(Path(loc["dir"]))            # Steam open is fine while it leaves this game alone
+            if ss == "idle":
+                add("running", True, "اللعبة مغلقة، وSteam لا يحدّثها الآن (يمكن أن يبقى مفتوحاً).")
+            elif ss == "busy":
+                add("running", False, "برنامج Steam يحدّث هذه اللعبة أو ينزّلها الآن.",
+                    "انتظر حتى ينتهي التحديث (تراه في صفحة التنزيلات في Steam)، ثم اضغط «أعد الفحص».")
+            else:
+                add("running", False, "برنامج Steam يعمل الآن، ولم نستطع التأكد من أنه لا يحدّث اللعبة.",
+                    "أغلقه تماماً: زر أيمن على أيقونته بجانب الساعة ← Exit، ثم اضغط «أعد الفحص».")
+        else:
+            add("running", True, "اللعبة مغلقة.")
+    need = int(g.get("size") or 0) * 3 + (200 << 20)          # the zip, its unpacked copy and the backups, roughly
+    try:
+        free = min(installer._space(Path(loc["dir"])), installer._space(installer.home()))
+        if free < need:
+            add("space", False, f"المساحة غير كافية: متاح {free >> 20} ميغابايت ونحتاج نحو {need >> 20}.",
+                "احذف ملفات لا تحتاجها من القرص ثم اضغط «أعد الفحص».")
+        else:
+            add("space", True, f"مساحة القرص كافية ({free >> 30} غيغابايت متاحة).")
+    except OSError:
+        add("space", None, "تعذّر قياس مساحة القرص.")
+    game_dir = Path(loc["dir"])
+    rels = list((g.get("removal") or {}).get("delete") or []) + list((g.get("removal") or {}).get("restore") or [])
+    denied = _not_writable(game_dir, rels)
+    if denied:
+        add("write", False, "لا نملك صلاحية الكتابة في مجلد اللعبة (" + denied + ").",
+            "قد يكون المجلد محمياً أو على قرص للقراءة فقط. انقل اللعبة من Steam إلى مكتبة أخرى "
+            "(خصائص ← الملفات المثبّتة ← انقل مجلد التثبيت) ثم اضغط «أعد الفحص».")
+    else:
+        add("write", True, "يمكننا الكتابة في مجلد اللعبة.")
+    longest = max((len(str(game_dir.joinpath(*r.split("/")))) for r in rels), default=0)
+    if longest > MAX_PATH_CHARS and not long_paths_enabled():
+        add("paths", False, f"مسار بعض ملفات التعريب طويل جداً على ويندوز ({longest} حرفاً، والحد {MAX_PATH_CHARS}).",
+            "انقل اللعبة إلى مكتبة Steam بمسار أقصر (مثل D:\\SteamLibrary) ثم اضغط «أعد الفحص».")
+    mods = installer.other_mods(g, loc)
+    if mods:
+        add("mods", False, "في مجلد اللعبة تعديلات أخرى: " + "، ".join(mods) + ".",
+            "أزلها، أو اطلب من Steam «التحقق من سلامة ملفات اللعبة»، ثم اضغط «أعد الفحص».")
+    elif installer.hand_installed(g, loc):
+        add("mods", False, "يبدو أن هذا التعريب مثبّت يدوياً من قبل.", "استعمل «تبنَّ التعريب» على البطاقة.")
+    else:
+        add("mods", True, "لا تعديلات أخرى في مجلد اللعبة.")
+    return {"ok": True, "ready": all(c["ok"] is not False for c in checks), "checks": checks}
+
+
+def update_all(games: list[dict]) -> dict:
+    """«حدّث كل التعريبات»: every installed translation with an update whose new version was tested on the game's
+    build (an untested one is skipped: update it from its card after the confirm), one after the other; stops at
+    the first failure. The previous version stays kept for «ارجع للنسخة السابقة». {ok, results, skipped}."""
+    results, skipped = [], []
+    for g in games:
+        if g.get("install") != "copy":
+            continue
+        st = installer.status(g)
+        if st.get("state") != "installed" or not st.get("update_available"):
+            continue
+        if st.get("update_build_differs"):
+            skipped.append({"id": g["id"], "message_ar": f"{g['name_ar']}: التحديث لم يُختبر على إصدار لعبتك، حدّثه من بطاقته بعد التأكيد."})
+            continue
+        try:
+            r = installer.update(g)
+            results.append({"id": g["id"], "ok": True, "message_ar": f"{g['name_ar']}: {r.get('message_ar', 'تمّ.')}"})
+        except LibraryError as e:
+            results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {e.ar}"})
+            return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
+    return {"ok": True, "stopped": False, "results": results, "skipped": skipped}
 
 
 def _job(kind: str, gid: str, fn) -> dict:
@@ -224,6 +403,8 @@ def _reenable_later(gid: str) -> None:
 def api_post(path: str, body: dict) -> dict:
     gid = str(body.get("id", ""))
     confirm = body.get("confirm_build") is True
+    if path == "/api/precheck":
+        return precheck(STATE.game(gid))
     if path == "/api/install":
         g = STATE.game(gid)
         return _job("install", gid, lambda: installer.install(g, confirm))
@@ -250,7 +431,9 @@ def api_post(path: str, body: dict) -> dict:
             folder = pick_folder("اختر المجلد الذي يُحفظ فيه ملف التعريب")
             if not folder:
                 return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
-        folder = folder or settings.load()["download_dir"] or None
+        folder = folder or settings.load()["download_dir"] or str(downloads_dir())
+        if not Path(folder).is_dir():                 # the folder chosen in the settings was removed or unplugged
+            folder = str(downloads_dir())
 
         def dl():
             r = installer.download_only(g, folder)
@@ -265,8 +448,23 @@ def api_post(path: str, body: dict) -> dict:
         r = installer.set_folder(g, folder)
         STATE.invalidate()
         return r
+    if path == "/api/store-page":                       # a game not on this PC: its Steam store page
+        g = STATE.game(gid)
+        if g.get("store") != "steam" or not re.fullmatch(r"[0-9]{1,10}", str(g.get("appid", ""))):
+            raise LibraryError("هذه اللعبة ليست من Steam.", "no_store")
+        try:
+            open_external(f"steam://store/{g['appid']}")          # the Steam client, when it is installed
+        except OSError:
+            open_external(f"https://store.steampowered.com/app/{g['appid']}/")
+        return {"ok": True}
+    if path == "/api/update-all":
+        games = [g for g in STATE.catalog()["games"] if catalog.matches(g, "")]
+        return _job("update-all", "", lambda: update_all(games))
     if path == "/api/install-all":
         games = [g for g in STATE.catalog()["games"] if catalog.matches(g, "")]
+        if isinstance(body.get("ids"), list):              # «انقل تعريباتي»: only the games of the list
+            want = {str(i) for i in body["ids"][:transfer.MAX_GAMES]}
+            games = [g for g in games if g["id"] in want]
         return _job("install-all", "", lambda: installer.install_all(games))
     if path == "/api/restore-all":
         names = {g["id"]: g["name_ar"] for g in STATE.catalog()["games"]}
@@ -283,7 +481,7 @@ def api_post(path: str, body: dict) -> dict:
         return _job("enable", gid, lambda: installer.enable(gid))
     if path == "/api/rollback-version":
         g = STATE.game(gid)
-        return _job("rollback-version", gid, lambda: installer.rollback_version(g))
+        return _job("rollback-version", gid, lambda: installer.rollback_version(g, confirm))
     if path == "/api/adopt":
         g = STATE.game(gid)
         return _job("adopt", gid, lambda: installer.adopt(g))
@@ -309,6 +507,13 @@ def api_post(path: str, body: dict) -> dict:
             raise LibraryError("لم نجد الملف المنزّل.", "no_file")
         open_external(str(Path(p).parent))
         return {"ok": True}
+    if path == "/api/open-game-folder":                 # step 2 of the manual install: the game's own folder
+        loc = installer.locate(STATE.game(gid))
+        if not loc or not Path(loc["dir"]).is_dir():
+            raise LibraryError("لم نجد مجلد هذه اللعبة. افتحه من Steam: زر أيمن على اللعبة ← إدارة ← تصفّح الملفات المحلية.",
+                               "no_game")
+        open_external(str(loc["dir"]))
+        return {"ok": True}
     if path == "/api/settings":
         return {"ok": True, "settings": settings.set_user(body)}
     if path == "/api/settings-folder":
@@ -316,6 +521,48 @@ def api_post(path: str, body: dict) -> dict:
         if not folder:
             return {"ok": False, "cancelled": True, "message_ar": "لم تختر مجلداً."}
         return {"ok": True, "settings": settings.set_user({"download_dir": folder})}
+    if path == "/api/storage":
+        return {"ok": True, **storage.usage({g["id"]: g["name_ar"] for g in STATE.games()})}
+    if path == "/api/storage-clean":
+        r = storage.clean(str(body.get("kind", "")), gid)
+        STATE.invalidate()
+        return r
+    if path == "/api/open-data-folder":
+        open_external(str(storage.home()))
+        return {"ok": True}
+    if path == "/api/app-changes":
+        return {"ok": True, "version": VERSION,
+                "changes": [{"version": v, "items": list(x)} for v, x in changes.APP_CHANGES]}
+    if path == "/api/app-update":
+        lib = STATE.catalog().get("library")
+        selfupdate._need(lib)
+        return _job("app-update", "", lambda: selfupdate.download(lib))
+    if path == "/api/app-update-run":
+        r = selfupdate.run(STATE.catalog().get("library"), open_external)
+        if r.get("started"):                 # the installer replaces our files: get out of its way
+            threading.Timer(1.5, QUIT.set).start()
+        return r
+    if path == "/api/popular":
+        return {"ok": True, **popular.with_catalog(popular.load(body.get("refresh") is True), STATE.catalog()["games"])}
+    if path == "/api/export":                           # «احفظ قائمة تعريباتي»: ids, names, versions; nothing personal
+        out = Path(settings.load()["download_dir"] or downloads_dir())
+        r = transfer.export(STATE.catalog()["games"], installer.scan_journals()[0], out)
+        open_external(str(out))
+        return {"ok": True, **r}
+    if path == "/api/import":                           # the list from another PC: what it would install here
+        ids = transfer.parse(str(body.get("text") or ""))
+        return {"ok": True, **transfer.plan(ids, STATE.catalog()["games"], installer.status)}
+    if path == "/api/follow":                           # «أخبرني حين يصير معرّباً»: kept on this PC, nothing sent
+        return {"ok": True, "followed": popular.follow(str(body.get("name", "")), body.get("on") is True)}
+    if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification
+        j = jobs.JOBS.get(int(body.get("job", 0) or 0))
+        if j is None or j.state == "running" or getattr(j, "notified", False):
+            return {"ok": False}
+        j.notified = True
+        r = j.result if isinstance(j.result, dict) else {}
+        text = str(r.get("message_ar") or ("تمّت العملية." if j.state == "done" else "لم تكتمل العملية."))[:200]
+        threading.Thread(target=news.notify, args=("مكتبة عرّبها", text), daemon=True).start()
+        return {"ok": True}
     if path == "/api/news-dismiss":
         news.dismiss()
         return {"ok": True}
@@ -330,7 +577,9 @@ def api_post(path: str, body: dict) -> dict:
         name = str(body.get("name", "")).strip()
         if not 2 <= len(name) <= 120:
             raise LibraryError("اكتب اسم اللعبة أولاً.", "no_name")
-        url = catalog.request_url(name, STATE.catalog().get("report_base"))
+        # the site's request page with the name filled in: no account needed (a GitHub issue only when asked for)
+        url = (catalog.request_url(name, STATE.catalog().get("report_base")) if body.get("via") == "github"
+               else popular.request_page(name))
         if body.get("open") is True:
             open_external(url)
         return {"ok": True, "url": url}
@@ -347,7 +596,7 @@ def api_post(path: str, body: dict) -> dict:
     if path == "/api/cancel":
         j = jobs.JOBS.get(int(body.get("job", 0) or 0))
         if j is not None and j.state == "running":
-            j.cancel.set()
+            j.request_cancel()
         return {"ok": True}
     if path == "/api/play":
         g = STATE.game(gid)
@@ -372,6 +621,9 @@ def api_post(path: str, body: dict) -> dict:
     raise LibraryError("طلب غير معروف.", "not_found")
 
 
+SLOW_S = 10.0
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ArrabhaLibrary"
     timeout = 120
@@ -379,8 +631,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def handle_one_request(self):
+        """Every request is timed: one that takes over 10 s is written to the log (and so to the diagnostics
+        file), with what it was, so a «the app froze» report says where."""
+        t0 = time.monotonic()
+        try:
+            super().handle_one_request()
+        finally:
+            dt = time.monotonic() - t0
+            path = (getattr(self, "path", "") or "").split("?", 1)[0]
+            if dt > SLOW_S and path:
+                log.warning("slow request: %s %s took %.1f s", getattr(self, "command", ""), path[:80], dt)
+
     def _host_ok(self) -> bool:
-        port = self.server.server_address[1]
+        port = self.server.server_address[1]  # type: ignore[index]  # an (host, port) tuple: AF_INET
         if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return False
         origin = self.headers.get("Origin")
@@ -508,6 +772,10 @@ def free_port() -> int:
 
 
 def make_server(port: int = 0) -> AppServer:
-    """Recover unfinished journals, then bind 127.0.0.1:<port>."""
+    """The self-check, recover unfinished journals, then bind 127.0.0.1:<port>."""
+    try:
+        health.check()
+    except Exception:  # noqa: BLE001 - a courtesy: never stops the app from opening
+        log.exception("self-check failed")
     STATE.recovered = installer.recover_all()
     return AppServer(("127.0.0.1", port or free_port()), Handler)

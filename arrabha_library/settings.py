@@ -13,7 +13,8 @@ from .common import LibraryError, home, is_reparse, write_json
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ArrabhaLibrary"
 DEFAULTS = {"theme": "auto", "font": 0, "download_dir": "", "autostart": False, "guide_done": False,
-            "seen_versions": None, "last_open": "", "last_background": "", "known_games": None}
+            "seen_versions": None, "last_open": "", "last_background": "", "known_games": None,
+            "alerted": None, "last_version": "", "followed": None, "auto_reapply": False}
 _LOCK = threading.RLock()
 
 
@@ -53,7 +54,7 @@ def update(**kw) -> dict:
 
 def public(d: dict | None = None) -> dict:
     d = d or load()
-    return {k: d[k] for k in ("theme", "font", "download_dir", "autostart", "guide_done")}
+    return {k: d[k] for k in ("theme", "font", "download_dir", "autostart", "guide_done", "auto_reapply")}
 
 
 def set_user(body: dict) -> dict:
@@ -79,6 +80,8 @@ def _set_user(body: dict) -> dict:
         d["download_dir"] = v
     if "guide_done" in body:
         d["guide_done"] = bool(body["guide_done"])
+    if "auto_reapply" in body:
+        d["auto_reapply"] = body["auto_reapply"] is True
     if "autostart" in body:
         on = bool(body["autostart"])
         if on:

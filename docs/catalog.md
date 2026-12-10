@@ -12,7 +12,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 |---|---|---|---|
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
-| `library` (top) | object | no | `{"version": "1.1.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>"}`: when the version (SemVer) is newer than the app's, a banner links to `url`. The app never updates itself. |
+| `library` (top) | object | no | `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
 | `id` | string | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique (it names the backup folder) |
 | `name_ar`, `name_en` | string | yes | display names (≤ 200 chars) |
 | `store` | string | yes | `steam`, `gog`, `epic` or `other` |
@@ -23,6 +23,8 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `page` | URL | yes | https page on an allowed host |
 | `note_ar` | string | no | honest note shown on the card (≤ 2000 chars) |
 | `zip_url` | URL | copy: yes | https on an allowed host (see below) |
+| `mirrors` | array | no | up to 5 https URLs on allowed hosts with the SAME zip (same `sha256`), tried in order only when `zip_url` cannot be reached or answers an HTTP error (never after a sha256 mismatch). |
+| `patches` | array | no | up to 5 smaller updates `{from_sha256, url, sha256, size}` made by `tools/make_patch.py`: only the files changed since the version whose zip sha256 is `from_sha256`, plus a list of the sums of every file of this version. A user who has that version kept rebuilds this zip from it (each file checked); anyone else, or on any failure, downloads `zip_url`. `size` ≤ the zip's `size`. See [translators.md](translators.md). |
 | `sha256` | hex64 | copy: yes | sha256 of the zip; anything else is refused |
 | `size` | int | copy: yes | zip size in bytes (download cap = size + 64 KiB) |
 | `removal` | object | copy: yes | `{"delete": [...], "dirs": [...], "restore": [...]}`: plain relative paths. Every file in the zip must be listed in `delete` or `restore`, else the zip is refused. Removal itself is driven by the install journal, not by this list. |
@@ -40,6 +42,8 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `toggle_hint` | bool | no | shows «اضغط Alt+T للتبديل بين العربية والإنجليزية» |
 | `tested_builds` | array | no | Steam build ids (digit strings) the translation was tested on. When present it replaces the `build_id` comparison: the card shows «متوافق مع نسختك» on a match, «غير مجرَّب على نسختك» on a mismatch (install then needs the confirm), «نسخة اللعبة غير معروفة» without an appmanifest. A Steam `copy` entry needs `build_id` or `tested_builds`. |
 | `known_issues_ar` | array | no | up to 20 short strings (≤ 300 chars), shown in a collapsible «مشاكل معروفة» |
+| `enable_ar` | string | no | ≤ 1000 chars: the step the player must take inside the game for the Arabic to show (e.g. «من الإعدادات ← اللغة اختر English»). Shown right after the install and in «التفاصيل». Leave it out when the Arabic shows by itself. |
+| `changes_ar` | array | no | up to 20 short strings (≤ 300 chars): what changed in this translation `version`. Shown before «حدّث» and in the game's status window. |
 | `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
 
@@ -47,7 +51,10 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 
 Exact host names, https only, port 443, no `user@`: `github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`, `fastkiwi.app`. Every redirect hop is checked again.
-`shared.akamai.steamstatic.com` and `cdn.akamai.steamstatic.com` are used only for card images (GET, image/* only, ≤ 1 MB).
+Steam's image hosts (`shared.` / `cdn.` × `akamai` / `fastly` / `cloudflare` `.steamstatic.com`) are used only for card
+images (GET, image/* only, ≤ 1 MB). Newer Steam apps keep their header under a hashed folder, so when the plain
+`header.jpg` paths fail the app reads `header_image` from `https://store.steampowered.com/api/appdetails?appids=<appid>&filters=basic`
+(JSON only, the image URL must be on a Steam image host).
 `api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
 is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
 
@@ -63,6 +70,39 @@ A network or cached catalog never accepts a local path.
   more than 8 GiB unpacked, abnormal compression ratios.
 * `اقرأني.txt` at the root is never installed; «نزّل الملف فقط» shows it as the manual steps.
 * Nothing from the zip is ever executed.
+
+## Signature
+
+A `sha256` in the catalog only proves the zip is the one the catalog names; whoever can change the catalog (a
+compromised GitHub or site account) could name a malicious zip with a matching hash. So the app can require the
+catalog to be signed with the owner's Ed25519 key (RFC 8032, verified in pure Python: `arrabha_library/ed25519.py`).
+
+* **Format**: `<catalog URL>.sig` (e.g. `https://fastkiwi.app/data/arabic-games.json.sig`) is the ASCII base64 of the
+  64-byte Ed25519 signature over the **exact bytes** of the catalog file as served (no re-serialisation: sign the
+  file after its last edit, and publish both together). A trailing newline is fine. During a key rotation the file may
+  hold up to 4 lines, one signature per line; one valid line is enough. Fetched from the same allowed hosts, at most
+  1 KiB, 10 s timeout.
+* **Keys**: `python tools/catalog_key.py new` prints a private seed and its public key. The seed lives ONLY in the
+  GitHub secret `CATALOG_SIGNING_KEY` (the publishing workflow runs `python tools/catalog_key.py sign
+  arabic-games.json` with it in the env, which writes `arabic-games.json.sig`); never in a file, a commit or a chat.
+  The public key goes into `CATALOG_PUBKEYS` in `arrabha_library/catalog.py`. Check a published pair with
+  `python tools/catalog_key.py verify arabic-games.json <pubkey-b64> [arabic-games.json.sig]` (exit 0 / 1).
+* **Rotation**: `CATALOG_PUBKEYS` is a tuple; a signature by any key in it is accepted. Ship an app with
+  `(old, new)`, publish a `.sig` with both lines while old apps are still around, then sign with the new key only and
+  later drop the old key from the tuple. A key that is not valid base64 of 32 bytes verifies nothing (the app does
+  not fall back to "unsigned").
+* **Empty `CATALOG_PUBKEYS`** (the state until the owner makes a key): no signature is required or fetched; the
+  catalog is trusted on its host and TLS alone, as before.
+* **On failure** (no `.sig`, unreadable, wrong key, or the catalog bytes changed): handled exactly like a failed
+  download. Nothing from the new catalog is used or saved; the app shows the last good copy with «تعذّر التحقق من
+  توقيع الفهرس، فلم نعتمد أي شيء جديد منه. نعرض آخر نسخة محفوظة من الفهرس.», or, with no trusted copy, an empty
+  list and the same reason.
+* **Cache**: `catalog-cache.json` keeps the raw bytes (base64, `raw`) and the `.sig` text (`sig`) and is verified
+  again every time it is read (first paint and fallback), so an edited cache file is refused too. An older cache
+  (parsed `data` only) or one saved while no key was set is not trusted once a key is set.
+* **Local catalog files** (`ARRABHA_LIBRARY_CATALOG` = a path: tests, demos) are exempt, unless a sibling
+  `<file>.sig` exists: it is then verified the same way. Tests set the key with `mock.patch.object(catalog,
+  "CATALOG_PUBKEYS", (...))`; there is no environment override.
 
 ## Example
 

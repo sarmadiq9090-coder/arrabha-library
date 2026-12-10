@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
 from pathlib import Path
 
-from .common import is_reparse
+from .common import fold, is_reparse
 
 log = logging.getLogger("arrabha_library")
 EPIC_DEFAULT = Path(r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests")
@@ -23,7 +25,7 @@ def epic_dir() -> Path:
 
 def epic_games() -> dict[str, dict]:
     """AppName -> {dir, name}. Unreadable manifests are skipped."""
-    out = {}
+    out: dict[str, dict] = {}
     d = epic_dir()
     try:
         items = sorted(d.glob("*.item"))
@@ -88,3 +90,76 @@ def find(game: dict) -> dict | None:
     except OSError as e:
         log.info("store lookup of %s failed: %s", game.get("id"), e)
     return None
+
+
+# ---------------------------------------------------------------- Game Pass / Microsoft Store (detected, never touched)
+GAMEPASS_AR = "لعبتك من Game Pass أو متجر مايكروسوفت، والتعريب لا يعمل على هذه النسخة."
+GAMEPASS_WHY_AR = ("ويندوز يحمي ملفات نسخة Game Pass ومتجر مايكروسوفت، وهي تختلف عن نسخة {store} التي صُنع لها التعريب، "
+                   "لذلك لا نثبّته عليها كي لا تتلف اللعبة. التعريب يعمل مع نسخة {store} من اللعبة.")
+STORE_AR = {"steam": "Steam", "gog": "GOG", "epic": "Epic", "other": "الكمبيوتر العادية"}
+_XBOX: dict = {"t": 0.0, "dirs": {}, "roots": []}
+XBOX_TTL = 60.0
+
+
+def xbox_roots() -> list[Path]:
+    """Where the Xbox app / Microsoft Store put PC games: <drive>:\\XboxGames (the default since 2021) and the older
+    C:\\Program Files\\ModifiableWindowsApps. Fixed drives only (a network or removable drive never stalls a refresh).
+    Tests set ARRABHA_XBOX_DIRS (paths separated by os.pathsep)."""
+    env = os.environ.get("ARRABHA_XBOX_DIRS")
+    if env is not None:
+        return [Path(p) for p in env.split(os.pathsep) if p]
+    roots = []
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        mask = k32.GetLogicalDrives()
+        for i in range(26):
+            if mask >> i & 1:
+                d = f"{chr(65 + i)}:\\"
+                if k32.GetDriveTypeW(d) == 3:            # DRIVE_FIXED
+                    roots.append(Path(d) / "XboxGames")
+    except (AttributeError, OSError):
+        return []
+    pf = os.environ.get("ProgramFiles")
+    if pf:
+        roots.append(Path(pf) / "ModifiableWindowsApps")
+    return roots
+
+
+def _key(name: str) -> str:
+    return re.sub(r"[^0-9a-z\u0600-\u06ff]+", "", fold(name or ""))
+
+
+def xbox_games(now: float | None = None) -> dict[str, str]:
+    """folded folder name -> its path, for every game folder under the Xbox roots (cached a minute)."""
+    now = time.time() if now is None else now
+    roots = xbox_roots()
+    if _XBOX["roots"] == roots and 0 <= now - _XBOX["t"] < XBOX_TTL:
+        return _XBOX["dirs"]
+    out: dict[str, str] = {}
+    for root in roots:
+        try:
+            for d in list(root.iterdir())[:500]:
+                if d.is_dir():
+                    k = _key(d.name)
+                    if k:
+                        out.setdefault(k, str(d))
+        except OSError:
+            continue
+    _XBOX.update(t=now, dirs=out, roots=roots)
+    return out
+
+
+def gamepass_dir(game: dict) -> str:
+    """The Game Pass / Microsoft Store folder of this game ('' when none): its folder name is the English name
+    (punctuation, spaces and case ignored), e.g. XboxGames\\Prison Architect."""
+    want = _key(game.get("name_en", ""))
+    if len(want) < 3:
+        return ""
+    return xbox_games().get(want, "")
+
+
+def gamepass_info(game: dict, folder: str) -> dict:
+    """The card's short line, the details' explanation and the folder found."""
+    return {"gamepass": True, "message_ar": GAMEPASS_AR, "gamepass_dir": folder,
+            "gamepass_why_ar": GAMEPASS_WHY_AR.format(store=STORE_AR.get(game.get("store", ""), "Steam"))}

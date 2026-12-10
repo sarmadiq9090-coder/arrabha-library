@@ -3,10 +3,9 @@ import hashlib
 import io
 from unittest import mock
 
-from fixtures import LibCase
-
 from arrabha_library import jobs, net
 from arrabha_library.common import LibraryError
+from fixtures import LibCase
 
 URL = "https://github.com/o/r/releases/download/v1/a.zip"
 

@@ -1,2 +1,2 @@
 """مكتبة عرّبها (Arrabha Library): install published Arabic translations into games, reversibly."""
-VERSION = "1.0.1"
+VERSION = "1.2.0"

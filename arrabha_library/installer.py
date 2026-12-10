@@ -14,24 +14,20 @@ import json
 import logging
 import os
 import shutil
-import stat
 import threading
 import time
 import zipfile
 from pathlib import Path
 
 from . import jobs, net, steam, stores
-from .common import LibraryError, home, is_reparse, path_form, safe_dst, sha256_file, write_json
+from .common import LibraryError, home, is_reparse, path_form, path_too_long, safe_dst, sha256_file, write_json
+from .zipcheck import MAX_FILES, MAX_RATIO, MAX_TOTAL, README, _member_name, zip_members  # noqa: F401 - re-exported
 
 log = logging.getLogger("arrabha_library")
 
-README = "اقرأني.txt"
 TMP_SUFFIX = ".arrabha-tmp"
 SIZE_MARGIN = 64 << 10                 # download cap = catalog size + 64 KiB
 SPACE_MARGIN = 32 << 20
-MAX_FILES = 20000
-MAX_TOTAL = 8 << 30
-MAX_RATIO = 200
 LOCK = threading.Lock()                # one install / remove at a time (the server is threaded)
 _after_file = None                     # tests: called after each file written (a crash simulation)
 
@@ -149,50 +145,6 @@ def _save(j: dict) -> None:
     write_json(journal_path(j["id"]), j)
 
 
-# ---------------------------------------------------------------- zip
-def _member_name(info: zipfile.ZipInfo) -> str:
-    n = info.filename
-    if not info.flag_bits & 0x800:                 # no UTF-8 flag: Python decoded cp437; try UTF-8 bytes
-        try:
-            n = n.encode("cp437").decode("utf-8")
-        except (UnicodeEncodeError, UnicodeDecodeError):
-            pass
-    return n.replace("\\", "/")
-
-
-def zip_members(zf: zipfile.ZipFile, archive_size: int) -> dict[str, zipfile.ZipInfo]:
-    """{rel: info} of the files to write; raises on anything unsafe. The readme at the top is skipped."""
-    infos = zf.infolist()
-    if len(infos) > MAX_FILES:
-        raise LibraryError("ملف التعريب يحوي عدداً غير معقول من الملفات، فرفضناه.", "bad_zip", "too many files")
-    out, seen, total = {}, set(), 0
-    for i in infos:
-        name = _member_name(i)
-        if i.flag_bits & 0x1:
-            raise LibraryError("ملف التعريب مشفّر بكلمة سر، فرفضناه.", "bad_zip", name)
-        mode = i.external_attr >> 16
-        if stat.S_ISLNK(mode):
-            raise LibraryError("ملف التعريب يحوي رابطاً رمزياً، فرفضناه.", "bad_zip", name)
-        rel = name.rstrip("/") if i.is_dir() else name
-        if path_form(rel):
-            raise LibraryError("ملف التعريب يحوي مساراً غير آمن، فرفضناه ولم نغيّر شيئاً.", "bad_zip", name)
-        if i.is_dir():
-            continue
-        if rel == README:
-            continue
-        key = rel.lower()
-        if key in seen:
-            raise LibraryError("ملف التعريب يحوي ملفين بالاسم نفسه، فرفضناه.", "bad_zip", name)
-        seen.add(key)
-        if i.file_size > (1 << 20) and i.file_size > MAX_RATIO * max(1, i.compress_size):
-            raise LibraryError("ملف التعريب ينتفخ عند فكّه انتفاخاً غير طبيعي، فرفضناه.", "bad_zip", name)
-        total += i.file_size
-        out[rel] = i
-    if total > MAX_TOTAL:
-        raise LibraryError("ملف التعريب كبير جداً بعد الفك، فرفضناه.", "bad_zip", str(total))
-    return out
-
-
 def _fsync_copy(src: Path, dst: Path) -> None:
     with open(src, "rb") as a, open(dst, "wb") as b:
         shutil.copyfileobj(a, b, 1 << 20)
@@ -253,9 +205,12 @@ def _write_checked(src: Path, dst: Path, sha: str, gid: str, rel: str, j: dict |
             _unlink_quiet(tmp)
             if not dst.parent.is_dir():
                 raise
-            raise _av(gid, rel, "vanished", str(e), j) from e
+            raise (path_too_long(tmp, rel) or _av(gid, rel, "vanished", str(e), j)) from e
         except OSError as e:
             _unlink_quiet(tmp)
+            long = path_too_long(tmp, rel)
+            if long is not None and getattr(e, "winerror", None) in (3, 206):   # path not found / name too long
+                raise long from e
             if getattr(e, "winerror", None) == WIN_VIRUS:
                 raise _av(gid, rel, "blocked", str(e), j) from e
             locked = isinstance(e, PermissionError) or getattr(e, "winerror", None) in WIN_SHARING
@@ -457,21 +412,29 @@ def status(game: dict) -> dict:
             out.update(state="game_updated", message_ar=UPDATED_AR)
         else:
             try:
-                v = verify(game["id"])
+                v = verify(game["id"], quick=True)
             except (OSError, LibraryError):
                 v = None
             if v and (v["reverted"] or v["missing"]):
                 out.update(state="reverted", message_ar=REVERTED_AR)
             elif v and not v["ok"]:
                 out.update(check_ar=v["message_ar"])
-        if j.get("version") != game.get("version"):
+        republished = bool(j.get("zip_sha256") and game.get("sha256") and j["zip_sha256"] != game["sha256"])
+        if j.get("version") != game.get("version") or republished:
             out["update_available"] = True
             if loc and build_match(game, loc) is False:
                 out.update(update_build_differs=True, game_build=loc["buildid"],
                            catalog_build="، ".join(game.get("tested_builds") or [game.get("build_id", "")]))
         return out
     if not loc:
-        return {**base, "state": "no_game", "can_choose": bool(game.get("detect"))}
+        out = {**base, "state": "no_game", "can_choose": bool(game.get("detect"))}
+        try:
+            gp = stores.gamepass_dir(game)
+        except OSError:
+            gp = ""
+        if gp:                                # a Game Pass / Microsoft Store copy: said, never installed into
+            out.update(stores.gamepass_info(game, gp))
+        return out
     if hand_installed(game, loc):
         return {**base, "state": "hand_installed", "message_ar": HAND_AR}
     mods = other_mods(game, loc)
@@ -484,9 +447,14 @@ def status(game: dict) -> dict:
 
 
 # ---------------------------------------------------------------- install
-def _obtain_zip(game: dict) -> Path:
+def _obtain_zip(game: dict, patched: bool = True) -> Path:
+    """The verified zip: rebuilt from a kept version + a patch when the catalog offers one (``patched``), else the
+    whole zip (a local file, or downloaded with its mirrors)."""
     cap = game["size"] + SIZE_MARGIN
     jobs.step("download")
+    built = _try_patch(game) if patched else None
+    if built is not None:
+        return built
     local = game.get("zip_local")
     if local:
         p = Path(local)
@@ -494,7 +462,7 @@ def _obtain_zip(game: dict) -> Path:
             raise LibraryError("ملف التعريب غير موجود.", "missing_zip", local)
         if p.stat().st_size > cap:
             raise LibraryError(net.BIG_AR, "too_big", str(p.stat().st_size))
-        if sha256_file(p) != game["sha256"]:
+        if sha256_file(p) != (game.get("file_sha256") or game["sha256"]):    # a kept rebuilt zip: its own file sum
             raise LibraryError("ملف التعريب لا يطابق البصمة (sha256) في الفهرس، فرفضناه ولم نغيّر شيئاً.", "sha256")
         jobs.progress(p.stat().st_size, p.stat().st_size)
         return p
@@ -502,7 +470,78 @@ def _obtain_zip(game: dict) -> Path:
         raise LibraryError(net.HOST_AR, "host", str(game.get("zip_url"))[:200])
     dl = _dir("downloads")
     _need_space(dl, cap * 2)
-    return net.fetch_file(game["zip_url"], dl / f"{game['id']}.zip", cap, game["sha256"])
+    urls = [game["zip_url"]] + [u for u in game.get("mirrors") or [] if net.allowed_url(u)]
+    for n, url in enumerate(urls):
+        try:
+            return net.fetch_file(url, dl / f"{game['id']}.zip", cap, game["sha256"])
+        except LibraryError as e:
+            # a mirror is tried only when this host could not be reached / answered with an error; a file that
+            # does not match its sha256 (or a cancel) is never "fixed" by downloading it elsewhere
+            if e.code not in ("network", "http") or n == len(urls) - 1:
+                raise
+            log.warning("download of %s from %s failed (%s): trying mirror %d", game["id"], url, e.code, n + 1)
+            jobs.note(MIRROR_AR)
+    raise LibraryError("تعذّر التنزيل.", "network")
+
+
+MIRROR_AR = "تعذّر التنزيل من الرابط الأول، نجرب رابطاً احتياطياً…"
+
+
+def _kept_by_sha(gid: str) -> dict[str, tuple[Path, str]]:
+    """The kept zips of this game: {catalog sha256: (zip, the file's own sha256)}."""
+    out = {}
+    root = versions_root(gid)
+    for m in sorted(root.glob("*.json")) if root.is_dir() else []:
+        try:
+            meta = json.loads(m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        z = m.with_suffix(".zip")
+        if isinstance(meta, dict) and isinstance(meta.get("sha256"), str) and z.is_file():
+            out[meta["sha256"]] = (z, meta.get("file_sha256") or meta["sha256"])
+    return out
+
+
+def _try_patch(game: dict) -> Path | None:
+    """Only the changed files (catalog ``patches``) when the version a patch starts from is kept here; the new zip is
+    rebuilt and every file checked (arrabha_library/patch.py). None = download the whole zip as usual."""
+    from . import patch
+    kept = _kept_by_sha(game["id"]) if game.get("patches") else {}
+    for p in game.get("patches") or []:
+        k = kept.get(p["from_sha256"])
+        if k is None:
+            continue
+        dl = _dir("downloads")
+        try:
+            if sha256_file(k[0]) != k[1]:
+                continue
+            _need_space(dl, p["size"] + 2 * game["size"])
+            if p.get("local"):
+                src = Path(p["local"])
+                if sha256_file(src) != p["sha256"]:
+                    raise LibraryError("patch sha256", "sha256")
+            else:
+                src = net.fetch_file(p["url"], dl / f"{game['id']}.patch.zip", p["size"] + SIZE_MARGIN, p["sha256"])
+            out = patch.build(k[0], src, dl / f"{game['id']}.built.zip")
+            if not p.get("local"):
+                src.unlink(missing_ok=True)
+            jobs.note(PATCH_AR.format(got=_mb(p["size"]), full=_mb(game["size"])))
+            log.info("%s: rebuilt from a kept version + a %d-byte patch", game["id"], p["size"])
+            return out
+        except LibraryError as e:
+            if e.code in ("cancelled", "no_space"):
+                raise
+            log.warning("patch for %s not used (%s: %s): the whole zip instead", game["id"], e.code, e.detail)
+        except OSError as e:
+            log.warning("patch for %s not used (%s): the whole zip instead", game["id"], e)
+    return None
+
+
+PATCH_AR = "نزّلنا التغييرات فقط ({got} بدل {full})، وتحققنا من كل ملف."
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1048576:.1f} ميغابايت" if n < 10 << 20 else f"{n // 1048576} ميغابايت"
 
 
 def _parents(rel: str) -> list[str]:
@@ -517,6 +556,7 @@ def install(game: dict, confirm_build: bool = False) -> dict:
 
 def _extract(game: dict, with_zip: bool = False):
     """Obtain + verify the zip, check every member, extract into staging/<id>; returns (staging, {rel: sha256})."""
+    import zlib
     zpath = _obtain_zip(game)
     jobs.step("verify")
     staging = _dir("staging") / game["id"]
@@ -534,16 +574,19 @@ def _extract(game: dict, with_zip: bool = False):
             written = {}
             for rel, info in members.items():
                 dst = staging.joinpath(*rel.split("/"))
-                dst.parent.mkdir(parents=True, exist_ok=True)
                 try:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(info) as a, open(dst, "wb") as b:
                         shutil.copyfileobj(a, b, 1 << 20)
                     written[rel] = sha256_file(dst)
                 except OSError as e:
+                    long = path_too_long(dst, rel)
+                    if long is not None and (isinstance(e, FileNotFoundError) or getattr(e, "winerror", None) in (3, 206)):
+                        raise long from e                      # Windows' length limit, not an antivirus
                     if getattr(e, "winerror", None) == WIN_VIRUS or isinstance(e, (PermissionError, FileNotFoundError)):
                         raise _av(game["id"], rel, "blocked", str(e)) from e
                     raise
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, zlib.error, EOFError) as e:      # a broken deflate stream is not a BadZipFile
         shutil.rmtree(staging, ignore_errors=True)
         raise LibraryError("ملف التعريب تالف.", "bad_zip", str(e)) from e
     except BaseException:
@@ -789,8 +832,8 @@ def _remove(gid: str) -> dict:
         steam.refuse_if_running(game_dir, _check_steam(j))
         bad = preflight_backups(j)
         if bad:
-            raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً. اطلب من Steam "
-                               "«التحقق من سلامة ملفات اللعبة» لإرجاعها.".format(files=_files(bad[:10])),
+            raise LibraryError(f"بعض النسخ الاحتياطية مفقودة أو تالفة ({_files(bad[:10])})، فلم نغيّر شيئاً. اطلب من Steam "
+                               "«التحقق من سلامة ملفات اللعبة» لإرجاعها.",
                                "backup_bad", ",".join(bad))
         j["state"] = "removing"
         _save(j)
@@ -800,9 +843,69 @@ def _remove(gid: str) -> dict:
         return res
 
 
+RECOVER_WAIT_AR = ("انقطعت عملية سابقة للعبة «{name}» ولم نُكملها الآن لأن {why}. أغلق اللعبة (وانتظر انتهاء أي تحديث لها في "
+                   "Steam) ثم أغلق البرنامج وافتحه من جديد لنكملها؛ أبقينا السجلّ والنسخ الاحتياطية كما هي.")
+RECOVER_WHY_AR = {"steam_running": "برنامج Steam يعمل الآن", "game_running": "اللعبة تعمل الآن",
+                  "steam_busy": "برنامج Steam يحدّث هذه اللعبة الآن",
+                  "tasklist": "تعذّر التحقق من أن اللعبة مغلقة"}
+NO_FOLDER_AR = "لم نجد مجلد اللعبة (هل القرص مفصول؟)، فأبقينا السجلّ لنكمل حين يعود."
+UPDATE_MARK = "pending.json"           # in update-snap/<id>/: written before an update removes the old version
+
+
+def _recovery_blocked(gid: str, j: dict, check_steam: bool) -> dict | None:
+    """None when the game (and Steam, when asked) is closed; else the result that skips this recovery for now."""
+    try:
+        steam.refuse_if_running(Path(j["game_dir"]), check_steam)
+        return None
+    except LibraryError as e:
+        log.warning("recovery of %s postponed: %s", gid, e)
+        name = j.get("name_ar") or _files([gid])
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "code": e.code,
+                "message_ar": RECOVER_WAIT_AR.format(name=name, why=RECOVER_WHY_AR.get(e.code, e.ar))}
+
+
+def _recover_update(gid: str, snap: Path, good: dict, bad: list[str]) -> dict | None:
+    """An update cut off after it began removing the old version: if the new version never got installed, the
+    previous one is put back from the snapshot. None when there is nothing to report."""
+    j = good.get(gid)
+    if j is not None or f"{gid}.json" in bad:
+        if j is not None and j["state"] in ("installed", "disabled", "playing_english"):
+            shutil.rmtree(snap, ignore_errors=True)      # the new version got in (or the user's choice since stands)
+        return None                                      # an unfinished / corrupt journal goes first: next start
+    try:
+        old = json.loads((snap / "journal.json").read_text(encoding="utf-8"))["journal"]
+        if not (_valid_journal(old) and old.get("id") == gid):
+            raise ValueError("bad snapshot journal")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log.error("update snapshot of %s unreadable, dropped: %s", gid, e)
+        shutil.rmtree(snap, ignore_errors=True)
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
+                "انقطع تحديث التعريب وتعذّر إرجاع النسخة السابقة؛ اللعبة على أصلها، ويمكنك تثبيت التعريب من جديد."}
+    if not Path(old["game_dir"]).is_dir():
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "message_ar": NO_FOLDER_AR}
+    blocked = _recovery_blocked(gid, old, _check_steam(old))
+    if blocked:
+        return blocked
+    try:
+        _reapply(snap)
+    except Exception as e:  # noqa: BLE001 - never stops the start; the game goes back to its original
+        log.error("update of %s cut off; could not put the previous translation back: %s", gid, e)
+        j2 = load_journal(gid)
+        if j2 is None or rollback(j2)["ok"]:
+            shutil.rmtree(snap, ignore_errors=True)
+        return {"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
+                "انقطع تحديث التعريب وتعذّر إرجاع النسخة السابقة؛ اللعبة على أصلها، ويمكنك تثبيت التعريب من جديد."}
+    shutil.rmtree(snap, ignore_errors=True)
+    log.warning("update of %s was cut off: previous version %s put back", gid, old.get("version"))
+    return {"id": gid, "ok": True, "failed": [], "kept": [], "message_ar":
+            "انقطع تحديث التعريب، فأرجعنا النسخة السابقة كما كانت."}
+
+
 def recover_all() -> list[dict]:
-    """At startup: an install cut off half-way is rolled back; a removal cut off half-way is finished. Corrupt
-    journals are left in place (they block writes until acknowledged)."""
+    """At startup: an install cut off half-way is rolled back; a removal cut off half-way is finished; an update cut
+    off between removing the old version and installing the new one puts the old one back. Nothing is written while
+    the game (or Steam, as for an install) runs: that journal waits for the next start. Corrupt journals are left in
+    place (they block writes until acknowledged)."""
     out = []
     with LOCK:
         good, _bad = scan_journals()
@@ -820,8 +923,12 @@ def recover_all() -> list[dict]:
                 continue
             if not Path(j["game_dir"]).is_dir():                  # drive unplugged / game moved: keep the journal
                 log.warning("unfinished %s of %s: game folder not found, kept for later", j["state"], gid)
-                out.append({"id": gid, "ok": False, "failed": [], "kept": [], "message_ar":
-                            "لم نجد مجلد اللعبة (هل القرص مفصول؟)، فأبقينا السجلّ لنكمل حين يعود."})
+                out.append({"id": gid, "ok": False, "failed": [], "kept": [], "message_ar": NO_FOLDER_AR})
+                continue
+            # disable / enable may run with Steam open (play in English); an install / removal may not
+            blocked = _recovery_blocked(gid, j, j["state"] not in ("disabling", "enabling") and _check_steam(j))
+            if blocked:
+                out.append(blocked)
                 continue
             if j["state"] in ("disabling", "enabling"):           # finish what was started: each step repeats safely
                 try:
@@ -835,6 +942,14 @@ def recover_all() -> list[dict]:
             res["id"] = gid
             log.warning("recovered unfinished %s of %s: %s", j["state"], gid, res)
             out.append(res)
+        snaps = home() / "update-snap"
+        if snaps.is_dir():
+            good, bad = scan_journals()                          # after the rollbacks above
+            for snap in sorted(snaps.iterdir()):
+                if (snap / UPDATE_MARK).is_file():
+                    rec = _recover_update(snap.name, snap, good, bad)
+                    if rec is not None:
+                        out.append(rec)
         shutil.rmtree(home() / "staging", ignore_errors=True)
     return out
 
@@ -883,7 +998,7 @@ def download_only(game: dict, folder: str | None = None) -> dict:
         raise LibraryError("المجلد المختار غير موجود.", "bad_folder", str(dest))
     if folder:
         _remember_download_folder(dest)
-    zpath = _obtain_zip(game)
+    zpath = _obtain_zip(game, patched=False)          # the user's copy: the published file itself
     base = f"{game['id']}-{game.get('version') or 'arabic'}"
     base = "".join(c if c.isalnum() or c in "-._" else "_" for c in base)
     target = dest / f"{base}.zip"
@@ -904,24 +1019,48 @@ def download_only(game: dict, folder: str | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- verify and repair
-def verify(gid: str) -> dict:
+_HASHES: dict[str, tuple[int, int, str]] = {}     # path -> (size, mtime_ns, sha256): the card states only
+
+
+def _quick_sha(p: Path) -> str:
+    """sha256 of ``p``, re-hashed only when its size or modification time changed since the last time: every page
+    refresh re-checks every installed translation, which must not re-read hundreds of MB each time. The explicit
+    «افحص التعريب» always re-reads everything."""
+    st = p.stat()
+    key = str(p)
+    hit = _HASHES.get(key)
+    if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+        return hit[2]
+    sha = sha256_file(p)
+    if len(_HASHES) > 50000:
+        _HASHES.clear()
+    _HASHES[key] = (st.st_size, st.st_mtime_ns, sha)
+    return sha
+
+
+def verify(gid: str, quick: bool = False) -> dict:
     """Re-hash the files we wrote. {ok, missing / changed (added files), reverted (replaced files back to their
-    original: Steam verify), update_changed (replaced files now something else: reported, never touched)}."""
+    original: Steam verify), update_changed (replaced files now something else: reported, never touched)}.
+    ``quick`` (the card states): a file whose size and time did not change since its last hash is not re-read."""
+    digest = _quick_sha if quick else sha256_file
     j = _need_state(load_journal(gid))
     game_dir = Path(j["game_dir"])
-    missing, changed, reverted, upd = [], [], [], []
+    missing: list[str] = []
+    changed: list[str] = []
+    reverted: list[str] = []
+    upd: list[str] = []
     for rel, sha in j["added"].items():
         p = safe_dst(game_dir, rel)
         if not p.is_file():
             missing.append(rel)
-        elif sha256_file(p) != sha:
+        elif digest(p) != sha:
             changed.append(rel)
     for rel, rec in j["replaced"].items():
         p = safe_dst(game_dir, rel)
         if not p.is_file():
             missing.append(rel)
             continue
-        cur = sha256_file(p)
+        cur = digest(p)
         if cur == rec["written"]:
             continue
         (reverted if cur == rec["sha256"] and not rec.get("unknown") else upd).append(rel)
@@ -953,8 +1092,7 @@ def repair(game: dict) -> dict:
     with LOCK:
         _refuse_if_blocked()
         gid = game["id"]
-        j = load_journal(gid)
-        _need_state(j)
+        j = _need_state(load_journal(gid))
         if j.get("zip_sha256") != game.get("sha256"):
             raise LibraryError("في الفهرس نسخة أحدث من التعريب: استعمل «حدّث» بدل الإصلاح.", "version_changed")
         game_dir = Path(j["game_dir"])
@@ -1072,13 +1210,15 @@ def _update(game: dict, confirm_build: bool) -> dict:
                            "إن أردت المتابعة فأكّد ذلك أولاً. لم نغيّر شيئاً.", "build_mismatch")
     bad = preflight_backups(j)
     if bad:
-        raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً.".format(
-            files=_files(bad[:10])), "backup_bad", ",".join(bad))
+        raise LibraryError(f"بعض النسخ الاحتياطية مفقودة أو تالفة ({_files(bad[:10])})، فلم نغيّر شيئاً.", "backup_bad", ",".join(bad))
     zpath = _obtain_zip(game)                       # download + sha256: the game is not touched yet
     downloaded = not game.get("zip_local")
     new = dict(game, zip_local=str(zpath))
     snap = _dir("update-snap") / gid
     _snapshot(j, snap)
+    # durable marker before the removal: a crash from here on puts the old version back at the next start
+    write_json(snap / UPDATE_MARK, {"id": gid, "from": old_version, "to": game.get("version", "")})
+    keep_snap = False
     try:
         r = _remove(gid)
         if not r["ok"]:
@@ -1088,6 +1228,7 @@ def _update(game: dict, confirm_build: bool) -> dict:
         except Exception as e:
             ar = e.ar if isinstance(e, LibraryError) else "تعذّر تثبيت النسخة الجديدة."
             if journal_path(gid).exists():          # the failed install could not undo itself: never touch its backups
+                keep_snap = True                    # recover_all rolls it back, then puts the old version back
                 raise LibraryError(f"فشل التحديث: {ar} أغلق البرنامج وافتحه من جديد ليُكمل إرجاع اللعبة.",
                                    getattr(e, "code", "update_failed"), str(e)) from e
             try:
@@ -1100,7 +1241,8 @@ def _update(game: dict, confirm_build: bool) -> dict:
         _prune_versions(gid, {old_version, game.get("version", "")})
         return res
     finally:
-        shutil.rmtree(snap, ignore_errors=True)
+        if not keep_snap:
+            shutil.rmtree(snap, ignore_errors=True)
         if downloaded:
             zpath.unlink(missing_ok=True)
 
@@ -1116,15 +1258,18 @@ def _keep_version(game: dict, zpath: Path) -> None:
     root.mkdir(parents=True, exist_ok=True)
     name = _vname(game.get("version", ""))
     z = root / (name + ".zip")
-    if not (z.is_file() and sha256_file(z) == game["sha256"]):
+    fsha = sha256_file(zpath)                      # == sha256, or a zip rebuilt from a patch (checked file by file)
+    if not (z.is_file() and sha256_file(z) == fsha):
         tmp = z.with_name(z.name + ".tmp")
         _fsync_copy(zpath, tmp)
-        if sha256_file(tmp) != game["sha256"]:
+        if sha256_file(tmp) != fsha:
             tmp.unlink(missing_ok=True)
             raise OSError("kept zip does not verify")
         os.replace(tmp, z)
     meta = {k: game.get(k) for k in ("id", "name_ar", "name_en", "store", "appid", "build_id", "tested_builds",
                                      "version", "install", "sha256", "size", "removal", "page")}
+    if fsha != game["sha256"]:
+        meta["file_sha256"] = fsha
     write_json(root / (name + ".json"), meta)
 
 
@@ -1137,20 +1282,28 @@ def _prune_versions(gid: str, keep: set[str]) -> None:
             p.unlink(missing_ok=True)
 
 
-def rollback_version(game: dict) -> dict:
+def rollback_version(game: dict, confirm_build: bool = False) -> dict:
     """«ارجع للنسخة السابقة»: the update path in reverse, offline, from the kept and re-verified zip; on failure the
-    current version is put back."""
+    current version is put back. The kept version's own tested builds are checked against the game's build: a known
+    mismatch needs ``confirm_build``."""
     with LOCK:
         j = _need_state(load_journal(game["id"]))
         prev = previous_version(game["id"], j.get("version", ""))
         if prev is None:
             raise LibraryError("لا توجد نسخة سابقة محفوظة من هذا التعريب.", "no_previous")
         meta = prev["meta"]
-        if sha256_file(prev["path"]) != meta.get("sha256"):
+        if sha256_file(prev["path"]) != (meta.get("file_sha256") or meta.get("sha256")):
             raise LibraryError("النسخة السابقة المحفوظة تالفة، فلم نغيّر شيئاً.", "sha256")
+        loc = locate(game)
+        kept = {"tested_builds": meta.get("tested_builds"), "build_id": meta.get("build_id")}   # never the catalog's
+        if build_match(kept, loc) is False and not confirm_build:
+            raise LibraryError("نسخة اللعبة عندك تختلف عن النسخة التي جُرّبت عليها نسخة التعريب السابقة ({v}). "
+                               "إن أردت المتابعة فأكّد ذلك أولاً. لم نغيّر شيئاً.".format(v=_files([prev["version"]])),
+                               "build_differs",
+                               f"game {(loc or {}).get('buildid')} kept {meta.get('tested_builds') or meta.get('build_id')}")
         old = dict(game, **{k: v for k, v in meta.items() if v is not None},
-                   zip_local=str(prev["path"]), zip_url=prev["path"].name)
-        res = _update(old, True)                 # the user asks for exactly this version: no build question
+                   zip_local=str(prev["path"]), zip_url=prev["path"].name, patches=[])   # the kept zip as it is
+        res = _update(old, True)                 # the build question was answered above
         res["message_ar"] = f"رجعنا إلى نسخة التعريب {prev['version']}. " + res.get("message_ar", "")
         return res
 
@@ -1223,8 +1376,7 @@ def _disable_steps(j: dict) -> dict:
     if failed:
         _save(j)
         return {"ok": False, "kept": kept, "failed": failed,
-                "message_ar": "تعذّر تعطيل بعض الملفات ({f}). أغلق اللعبة وSteam ثم حاول مرة أخرى.".format(
-                    f=_files(failed[:10]))}
+                "message_ar": f"تعذّر تعطيل بعض الملفات ({_files(failed[:10])}). أغلق اللعبة وSteam ثم حاول مرة أخرى."}
     j["state"] = "disabled"
     j["disabled_kept"] = kept
     _save(j)
@@ -1257,8 +1409,8 @@ def _enable_steps(j: dict) -> dict:
                     continue
                 failed.append(rel)
                 continue
-            for p in _parents(rel):
-                q = safe_dst(game_dir, p)
+            for par in _parents(rel):
+                q = safe_dst(game_dir, par)
                 if not q.exists():
                     q.mkdir()
             tmp = dst.with_name(dst.name + TMP_SUFFIX)
@@ -1274,8 +1426,7 @@ def _enable_steps(j: dict) -> dict:
     if failed:
         _save(j)
         return {"ok": False, "kept": kept, "failed": failed,
-                "message_ar": "تعذّر تفعيل بعض الملفات ({f}). أغلق اللعبة وSteam ثم حاول مرة أخرى.".format(
-                    f=_files(failed[:10]))}
+                "message_ar": f"تعذّر تفعيل بعض الملفات ({_files(failed[:10])}). أغلق اللعبة وSteam ثم حاول مرة أخرى."}
     j["state"] = "installed"
     j.pop("disabled_kept", None)
     _save(j)
@@ -1312,8 +1463,7 @@ def disable(gid: str) -> dict:
         steam.refuse_if_running(game_dir, _check_steam(j))
         bad = preflight_backups(j)
         if bad:
-            raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً.".format(
-                files=_files(bad[:10])), "backup_bad", ",".join(bad))
+            raise LibraryError(f"بعض النسخ الاحتياطية مفقودة أو تالفة ({_files(bad[:10])})، فلم نغيّر شيئاً.", "backup_bad", ",".join(bad))
         j["state"] = "disabling"
         _save(j)
         return _disable_steps(j)
@@ -1334,17 +1484,29 @@ def play_english(game: dict, launch) -> dict:
         steam.refuse_if_running(game_dir, False)
         bad = preflight_backups(j)
         if bad:
-            raise LibraryError("بعض النسخ الاحتياطية مفقودة أو تالفة ({files})، فلم نغيّر شيئاً.".format(
-                files=_files(bad[:10])), "backup_bad", ",".join(bad))
+            raise LibraryError(f"بعض النسخ الاحتياطية مفقودة أو تالفة ({_files(bad[:10])})، فلم نغيّر شيئاً.", "backup_bad", ",".join(bad))
         j["state"] = "disabling"
         _save(j)
         r = _disable_steps(j)
         if not r["ok"]:
             return r
-        j = load_journal(game["id"])
+        j = _need_state(load_journal(game["id"]), "disabled")
         j["state"] = "playing_english"
         _save(j)
-    launch(game["appid"])
+    try:
+        launch(game["appid"])
+    except Exception as e:  # noqa: BLE001 - no steam:// handler, a blocked URI ...: never leave it disabled
+        log.warning("play in English: launch of %s failed: %s", game["id"], e)
+        back = "تعذّر إعادة تفعيل التعريب الآن؛ اضغط «فعّل» أو أعد فتح البرنامج ليُعاد تلقائياً."
+        with LOCK:
+            cur = load_journal(game["id"])
+            try:
+                if cur is None or cur["state"] != "playing_english" or _reenable(cur)["ok"]:
+                    back = "أعدنا تفعيل التعريب كما كان."
+            except (OSError, LibraryError) as e2:  # the journal stays: enable / recover_all finishes it
+                log.warning("play in English: re-enable of %s failed: %s", game["id"], e2)
+        raise LibraryError(f"تعذّر تشغيل اللعبة من Steam. {back}", "launch_failed",
+                           f"{type(e).__name__}: {e}") from e
     return {"ok": True, "message_ar": "شغّلنا اللعبة بالإنجليزية. سنعيد تفعيل التعريب تلقائياً بعد أن تغلقها."}
 
 
@@ -1395,8 +1557,8 @@ def enable(gid: str) -> dict:
         steam.refuse_if_running(game_dir, _check_steam(j))
         bad = _stash_bad(j)
         if bad:
-            raise LibraryError("بعض ملفات التعريب المحفوظة مفقودة أو تالفة ({files})، فلم نغيّر شيئاً. أزل التعريب "
-                               "ثم ثبّته من جديد.".format(files=_files(bad[:10])), "stash_bad", ",".join(bad))
+            raise LibraryError(f"بعض ملفات التعريب المحفوظة مفقودة أو تالفة ({_files(bad[:10])})، فلم نغيّر شيئاً. أزل التعريب "
+                               "ثم ثبّته من جديد.", "stash_bad", ",".join(bad))
         j["state"] = "enabling"
         _save(j)
         return _enable_steps(j)
@@ -1465,8 +1627,7 @@ def adopt(game: dict) -> dict:
 def reinstall(game: dict, confirm_build: bool = False) -> dict:
     """«أعد تثبيت التعريب» after Steam put files back: the game's build changed → the update path (remove +
     install, previous state back on failure); else repair (only missing / reverted / changed files we wrote)."""
-    j = load_journal(game["id"])
-    _need_state(j)
+    j = _need_state(load_journal(game["id"]))
     loc = locate(game)
     if loc and j.get("build_id") and loc["buildid"] and loc["buildid"] != j["build_id"] or \
             j.get("zip_sha256") != game.get("sha256"):

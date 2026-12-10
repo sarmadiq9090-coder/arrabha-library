@@ -1,15 +1,17 @@
 """The public catalog of Arabic translations (schema: docs/catalog.md). Network first, then the last good copy."""
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlsplit
 
-from . import VERSION, net
+from . import VERSION, ed25519, net
 from .common import LibraryError, fold, home, path_form, write_json
 
 log = logging.getLogger("arrabha_library")
@@ -49,7 +51,7 @@ _EPIC = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
 def _optional_fields(g: dict, store: str) -> tuple[dict, str]:
-    """scope, added, translator, date, lines, reviewed_pct, epic_app, gog_id."""
+    """scope, added, translator, date, lines, reviewed_pct, epic_app, gog_id, enable_ar."""
     out = {}
     scope = g.get("scope", "")
     if scope not in ("", "full", "menus"):
@@ -81,6 +83,10 @@ def _optional_fields(g: dict, store: str) -> tuple[dict, str]:
     if store == "epic" and not ep:
         pass                                # an Epic entry without epic_app: found only through a chosen folder
     out["epic_app"], out["gog_id"] = ep or "", gog
+    en = g.get("enable_ar", "")
+    if en and not _str(en, 1000):
+        return {}, "bad enable_ar"
+    out["enable_ar"] = (en or "").strip()        # how to turn the Arabic on inside the game, after the install
     return out, ""
 
 
@@ -157,6 +163,10 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
     if not isinstance(ki, list) or len(ki) > 20 or any(not _str(x, 300) for x in ki):
         return None, "bad known_issues_ar"
     out["known_issues_ar"] = [x.strip() for x in ki]
+    ch = g.get("changes_ar", [])                 # what changed in this translation version («ما الجديد في التحديث»)
+    if not isinstance(ch, list) or len(ch) > 20 or any(not _str(x, 300) for x in ch):
+        return None, "bad changes_ar"
+    out["changes_ar"] = [x.strip() for x in ch]
     bid = g.get("build_id")
     if bid is not None and not _DIGITS.match(str(bid)):
         return None, "bad build_id"
@@ -173,6 +183,10 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
         out["zip_local"] = str(Path(base_dir).joinpath(*zurl.replace("\\", "/").split("/")))
     else:
         return None, "zip_url must be https on an allowed host"
+    mir = g.get("mirrors", [])                  # the same zip elsewhere: tried in order when zip_url cannot be reached
+    if not isinstance(mir, list) or len(mir) > 5 or any(not net.allowed_url(u) for u in mir):
+        return None, "mirrors must be a list of at most 5 https URLs on allowed hosts"
+    out["mirrors"] = [u for u in mir if u != out["zip_url"]]
     sha = g.get("sha256")
     if not isinstance(sha, str) or not _HEX64.match(sha):
         return None, "bad sha256"
@@ -181,6 +195,26 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
     if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_ZIP:
         return None, "bad size"
     out["size"] = size
+    pats = g.get("patches", [])                 # only the changed files, from a kept version (arrabha_library/patch.py)
+    if not isinstance(pats, list) or len(pats) > 5:
+        return None, "patches must be a list of at most 5"
+    out["patches"] = []
+    for p in pats:
+        if not isinstance(p, dict):
+            return None, "bad patch"
+        pu, pn = p.get("url"), p.get("size")
+        if not all(isinstance(p.get(k), str) and _HEX64.match(p[k]) for k in ("from_sha256", "sha256")):
+            return None, "bad patch sha256"
+        if not isinstance(pn, int) or isinstance(pn, bool) or not 0 < pn <= size:
+            return None, "bad patch size"
+        q = {"from_sha256": p["from_sha256"].lower(), "sha256": p["sha256"].lower(), "size": pn, "url": pu}
+        if net.allowed_url(pu):
+            pass
+        elif origin == "file" and isinstance(pu, str) and not path_form(pu) and base_dir is not None:
+            q["local"] = str(Path(base_dir).joinpath(*pu.replace("\\", "/").split("/")))
+        else:
+            return None, "patch url must be https on an allowed host"
+        out["patches"].append(q)
     rem = g.get("removal")
     if not isinstance(rem, dict):
         return None, "removal must be an object"
@@ -242,9 +276,13 @@ def semver(v) -> tuple | None:
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+MAX_SETUP = 300 << 20            # the app's own installer: at most 300 MiB
+
+
 def library_notice(data, ours: str) -> dict | None:
-    """The catalog's optional "library": {version, url, sha256}: returned only when valid and newer than ``ours``.
-    Shown as a banner with a link; the app never updates itself."""
+    """The catalog's optional "library": {version, url, sha256, download, size, changes_ar}: returned only when valid
+    and newer than ``ours``. A banner links to ``url``; with ``download`` + ``sha256`` + ``size`` the app can also
+    download the installer itself and check it (docs/catalog.md)."""
     lib = data.get("library") if isinstance(data, dict) else None
     if not isinstance(lib, dict):
         return None
@@ -252,9 +290,117 @@ def library_notice(data, ours: str) -> dict | None:
     if semver(v) is None or not net.allowed_url(url) or (sha and not (isinstance(sha, str) and _HEX64.match(sha))):
         log.warning("catalog library notice ignored: invalid")
         return None
-    if semver(ours) is None or semver(v) <= semver(ours):
+    new, cur = semver(v), semver(ours)
+    if new is None or cur is None or new <= cur:
         return None
-    return {"version": v, "url": url, "sha256": (sha or "").lower()}
+    out: dict[str, Any] = {"version": v, "url": url, "sha256": (sha or "").lower(), "download": "", "size": 0, "changes_ar": []}
+    dl, size = lib.get("download", ""), lib.get("size")
+    if dl or size is not None:                # all three or nothing: a download without its size + sha256 is ignored
+        if (net.allowed_url(dl) and str(dl).lower().split("?", 1)[0].endswith(".exe") and sha
+                and isinstance(size, int) and not isinstance(size, bool) and 0 < size <= MAX_SETUP):
+            out["download"], out["size"] = dl, size
+        else:
+            log.warning("catalog library download ignored: needs an https .exe on an allowed host, sha256 and size")
+    ch = lib.get("changes_ar")
+    if isinstance(ch, list):
+        out["changes_ar"] = [c.strip() for c in ch[:20] if _str(c, 300)]
+    return out
+
+
+# ---------------------------------------------------------------- signature (docs/catalog.md, "Signature")
+# The owner's Ed25519 public keys (base64, 32 bytes) the catalog must be signed with: more than one only while a key
+# is rotated. EMPTY = no signature is required (a network catalog is trusted on its host and TLS alone).
+# Make keys with: python tools/catalog_key.py new
+CATALOG_PUBKEYS: tuple[str, ...] = ()
+MAX_SIG = 1024                   # the .sig: up to 4 base64 lines (one per key during a rotation)
+SIG_TIMEOUT = 10
+SIG_AR = "تعذّر التحقق من توقيع الفهرس، فلم نعتمد أي شيء جديد منه."
+SIG_NONE_AR = "تعذّر التحقق من توقيع الفهرس، ولا توجد نسخة سابقة موثوقة محفوظة. حاول لاحقاً."
+
+
+def signature_required() -> bool:
+    """Any configured key, even a malformed one (that then verifies nothing): never fail open."""
+    return bool(CATALOG_PUBKEYS)
+
+
+def _pubkeys() -> list[bytes]:
+    keys = []
+    for k in CATALOG_PUBKEYS:
+        try:
+            b = base64.b64decode(k, validate=True)
+        except (ValueError, TypeError):
+            b = b""
+        if len(b) == ed25519.KEY_LEN:
+            keys.append(b)
+        else:
+            log.error("CATALOG_PUBKEYS: %r is not a base64 32-byte key", str(k)[:60])
+    return keys
+
+
+def sig_url(src: str) -> str:
+    """``<catalog URL>.sig`` (the query string, if any, is kept after it)."""
+    return urlsplit(src)._replace(path=urlsplit(src).path + ".sig").geturl()
+
+
+def check_signature(raw: bytes, sig_text) -> bool:
+    """True when a line of ``sig_text`` (the .sig file: base64 of a 64-byte Ed25519 signature per line, at most 4)
+    signs the EXACT bytes ``raw`` with one of :data:`CATALOG_PUBKEYS`."""
+    if isinstance(sig_text, (bytes, bytearray)):
+        try:
+            sig_text = bytes(sig_text).decode("ascii")
+        except UnicodeDecodeError:
+            return False
+    if not isinstance(sig_text, str) or len(sig_text) > MAX_SIG:
+        return False
+    lines = [x.strip() for x in sig_text.splitlines() if x.strip()]
+    if not 0 < len(lines) <= 4:
+        return False
+    keys = _pubkeys()
+    for line in lines:
+        try:
+            sig = base64.b64decode(line, validate=True)
+        except ValueError:
+            continue
+        if len(sig) == ed25519.SIG_LEN and any(ed25519.verify(k, raw, sig) for k in keys):
+            return True
+    return False
+
+
+def _fetch(src: str) -> tuple[bytes, str]:
+    """The catalog's raw bytes and, when signatures are required, its verified .sig text. A missing or invalid
+    signature is a failed fetch (LibraryError ``signature``): nothing new is trusted."""
+    raw = net.fetch_bytes(src, MAX_CATALOG, timeout=20)
+    if not signature_required():
+        return raw, ""
+    try:
+        sig = net.fetch_bytes(sig_url(src), MAX_SIG, timeout=SIG_TIMEOUT).decode("ascii")
+    except (LibraryError, UnicodeDecodeError) as e:
+        raise LibraryError(SIG_AR, "signature", f"no signature: {e}"[:300]) from e
+    if not check_signature(raw, sig):
+        raise LibraryError(SIG_AR, "signature", "the signature does not match the catalog")
+    return raw, sig
+
+
+def _write_cache(src: str, raw: bytes, sig: str, now: str) -> None:
+    """The exact bytes + their signature, so the copy is verified again whenever it is read."""
+    write_json(cache_path(), {"fetched_at": now, "url": src, "raw": base64.b64encode(raw).decode("ascii"),
+                              "sig": sig})
+
+
+def _read_cache() -> tuple[dict, object]:
+    """(cache record, catalog data). The saved bytes are re-verified when signatures are required (a tampered or
+    unsigned copy raises LibraryError ``signature``); an old cache with only "data" is read only when they are not."""
+    c = json.loads(cache_path().read_text(encoding="utf-8"))
+    if not isinstance(c, dict):
+        raise TypeError("cache is not an object")
+    if "raw" in c:
+        raw = base64.b64decode(c["raw"], validate=True)
+        if signature_required() and not check_signature(raw, c.get("sig")):
+            raise LibraryError(SIG_AR, "signature", "the cached catalog's signature does not verify")
+        return c, _decode(raw)
+    if signature_required():
+        raise LibraryError(SIG_AR, "signature", "the cached catalog has no signature")
+    return c, c["data"]
 
 
 def _decode(raw: bytes):
@@ -276,14 +422,16 @@ def load(src: str | None = None) -> dict:
 
 
 def _load(src: str) -> dict:
-    res = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "", "source": src,
+    res: dict[str, Any] = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "",
+           "source": src,
            "library": None}
     if src.lower().startswith(("https://", "http://")):
         try:
-            data = _decode(net.fetch_bytes(src, MAX_CATALOG, timeout=20))
+            raw, sig = _fetch(src)
+            data = _decode(raw)
             games, skipped = parse(data, "url")
             now = time.strftime("%Y-%m-%d %H:%M")
-            write_json(cache_path(), {"fetched_at": now, "url": src, "data": data})
+            _write_cache(src, raw, sig, now)
             res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION),
                        report_base=_top_report(data))
             return res
@@ -291,19 +439,24 @@ def _load(src: str) -> dict:
             log.warning("catalog fetch failed: %s", e)
             why = e.ar
         try:
-            c = json.loads(cache_path().read_text(encoding="utf-8"))
-            games, skipped = parse(c["data"], "cache")
+            c, data = _read_cache()
+            games, skipped = parse(data, "cache")
             res.update(games=games, skipped=skipped, origin="cache", updated=str(c.get("fetched_at", "")),
-                       library=library_notice(c["data"], VERSION),
+                       library=library_notice(data, VERSION),
                        warning_ar=f"{why} نعرض آخر نسخة محفوظة من الفهرس.")
-        except (OSError, ValueError, KeyError, TypeError, LibraryError):
-            res["error_ar"] = why if why == NEWER_AR else UNAVAILABLE_AR
+        except (OSError, ValueError, KeyError, TypeError, LibraryError) as e:
+            if isinstance(e, LibraryError) and e.code == "signature":
+                log.warning("catalog cache refused: %s", e)
+            res["error_ar"] = why if why == NEWER_AR else SIG_NONE_AR if why == SIG_AR else UNAVAILABLE_AR
         return res
     p = Path(src)
     try:
         raw = p.read_bytes()
         if len(raw) > MAX_CATALOG:
             raise LibraryError(BROKEN_AR, "catalog", "too big")
+        sigp = p.with_name(p.name + ".sig")             # a local catalog (tests, demos) is checked only when signed
+        if signature_required() and sigp.is_file() and not check_signature(raw, sigp.read_bytes()[:MAX_SIG + 1]):
+            raise LibraryError(SIG_AR, "signature", str(sigp))
         data = _decode(raw)
         games, skipped = parse(data, "file", p.parent)
         res.update(games=games, skipped=skipped, origin="file", library=library_notice(data, VERSION),
@@ -321,12 +474,14 @@ def load_cached(src: str | None = None) -> dict | None:
     if not src.lower().startswith("https://"):
         return None
     try:
-        c = json.loads(cache_path().read_text(encoding="utf-8"))
-        games, skipped = parse(c["data"], "cache")
-    except (OSError, ValueError, KeyError, TypeError, LibraryError):
+        c, data = _read_cache()
+        games, skipped = parse(data, "cache")
+    except (OSError, ValueError, KeyError, TypeError, LibraryError) as e:
+        if isinstance(e, LibraryError) and e.code == "signature":
+            log.warning("catalog cache refused: %s", e)
         return None
     return {"games": games, "skipped": skipped, "origin": "cache", "updated": str(c.get("fetched_at", "")),
-            "warning_ar": "", "error_ar": "", "source": src, "library": library_notice(c["data"], VERSION),
+            "warning_ar": "", "error_ar": "", "source": src, "library": library_notice(data, VERSION),
             "stale": True}
 
 

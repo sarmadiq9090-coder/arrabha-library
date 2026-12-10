@@ -96,6 +96,13 @@ Name: "{{userdesktop}}\مكتبة عرّبها"; Filename: "{{app}}\python\pytho
 [Run]
 Filename: "{{app}}\python\pythonw.exe"; Parameters: """{{app}}\launch.pyw"""; WorkingDir: "{{app}}"; Description: "{{cm:LaunchProgram,مكتبة عرّبها}}"; Flags: nowait postinstall skipifsilent
 
+[Registry]
+; arrabha://game/<id> (the site's «افتحه في مكتبة عرّبها»): per user, removed with the app; it only shows a game
+Root: HKCU; Subkey: "Software\Classes\arrabha"; ValueType: string; ValueName: ""; ValueData: "URL:Arrabha Library"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\arrabha"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\arrabha\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{{app}}\app\arrabha_library\web\app.ico"
+Root: HKCU; Subkey: "Software\Classes\arrabha\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\python\pythonw.exe"" ""{{app}}\launch.pyw"" ""%1"""
+
 [UninstallDelete]
 Type: filesandordirs; Name: "{{app}}\app"
 Type: filesandordirs; Name: "{{app}}\python"

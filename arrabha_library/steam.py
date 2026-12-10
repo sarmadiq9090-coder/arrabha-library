@@ -11,6 +11,8 @@ from .common import LibraryError, is_reparse, path_form
 TASKLIST_TIMEOUT_S = 15
 TASKLIST_AR = "تعذّر قراءة قائمة البرامج العاملة، فلم نغيّر شيئاً (للأمان)."
 STEAM_AR = "برنامج Steam يعمل الآن. أغلقه تماماً (من أيقونته بجانب الساعة: Exit) ثم حاول مرة أخرى."
+STEAM_BUSY_AR = ("برنامج Steam يحدّث هذه اللعبة أو ينزّلها الآن. انتظر حتى ينتهي التحديث (تراه في صفحة التنزيلات في "
+                 "Steam) ثم حاول مرة أخرى.")
 GAME_AR = "اللعبة تعمل الآن ({names}). أغلقها ثم حاول مرة أخرى."
 
 
@@ -43,7 +45,7 @@ def libraries() -> list[Path]:
                 roots += [Path(p) for p in _vdf_paths(t)]
             except OSError:
                 pass
-    out = []
+    out: list[Path] = []
     for r in roots:
         sa = r if r.name.lower() == "steamapps" else r / "steamapps"
         key = os.path.normcase(os.path.abspath(sa))
@@ -54,7 +56,7 @@ def libraries() -> list[Path]:
 
 def parse_acf(text: str) -> dict:
     """Top-level string keys of an appmanifest (appid, installdir, buildid, name ...)."""
-    out = {}
+    out: dict[str, str] = {}
     for m in re.finditer(r'^\s*"(\w+)"\s+"([^"]*)"', text, re.MULTILINE):
         out.setdefault(m.group(1).lower(), m.group(2))
     return out
@@ -93,20 +95,69 @@ def tasklist() -> str | None:
 
 
 def exe_names(folder: Path) -> set[str]:
-    names = set()
+    names: set[str] = set()
     for _root, _dirs, fs in os.walk(str(folder), onerror=lambda _e: None):
         names.update(f.lower() for f in fs if f.lower().endswith(".exe"))
     return names
 
 
+def _manifest_state(m: dict) -> str:
+    """The :func:`steam_state` answer ("idle" / "busy" / "unknown") for one parsed appmanifest."""
+    flags = m.get("stateflags", "").strip()
+    if not flags.isdigit():
+        return "unknown"
+    if flags != "4":                                   # 4 = fully installed, nothing else (no update/validate/...)
+        return "busy"
+    for total, done in (("bytestodownload", "bytesdownloaded"), ("bytestostage", "bytesstaged")):
+        t, d = m.get(total, "").strip(), m.get(done, "").strip()
+        if t and t != d:                               # an update left part-way (paused or queued)
+            return "busy"
+    return "idle"
+
+
+def steam_state(game_dir: Path) -> str:
+    """What Steam is doing with the game in ``game_dir`` (``<library>/steamapps/common/<installdir>``), read only from
+    its appmanifest: "idle" (StateFlags exactly 4 and no update bytes pending: safe to write with Steam open), "busy"
+    (Steam is updating / downloading / validating / ... this game, or an update is pending) or "unknown" (no matching
+    appmanifest, no StateFlags, or unreadable). Does not look at processes."""
+    try:
+        game_dir = Path(game_dir)
+        sa = game_dir.parent.parent
+        if game_dir.parent.name.lower() != "common" or not sa.is_dir():
+            return "unknown"
+        want = game_dir.name.lower()
+        states = []
+        for acf in sorted(sa.glob("appmanifest_*.acf")):
+            try:
+                m = parse_acf(acf.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                states.append("unknown")
+                continue
+            if m.get("installdir", "").strip().lower() == want:
+                states.append(_manifest_state(m))
+    except OSError:
+        return "unknown"
+    if "busy" in states:
+        return "busy"
+    if not states or "unknown" in states:
+        return "unknown"
+    return "idle"
+
+
 def refuse_if_running(game_dir: Path, check_steam: bool = True) -> None:
-    """Raise :class:`LibraryError` when the process list cannot be read, Steam runs (Steam games), or an exe of the
-    game runs."""
+    """Raise :class:`LibraryError` when the process list cannot be read, an exe of the game runs, or (Steam games,
+    ``check_steam``) Steam runs and is not idle for this game: Steam open is fine while its appmanifest says the game
+    is fully installed with no update pending (:func:`steam_state` "idle"); "busy" refuses with ``steam_busy``, and
+    "unknown" keeps the old safe answer ``steam_running`` (close Steam)."""
     out = tasklist()
     if out is None:
         raise LibraryError(TASKLIST_AR, "tasklist")
     if check_steam and '"steam.exe"' in out:
-        raise LibraryError(STEAM_AR, "steam_running")
+        st = steam_state(game_dir)
+        if st == "busy":
+            raise LibraryError(STEAM_BUSY_AR, "steam_busy")
+        if st != "idle":
+            raise LibraryError(STEAM_AR, "steam_running")
     running = sorted(e for e in exe_names(game_dir) if f'"{e}"' in out)
     if running:
         raise LibraryError(GAME_AR.format(names="، ".join(running)), "game_running", ",".join(running))

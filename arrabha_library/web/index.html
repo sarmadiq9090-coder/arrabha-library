@@ -28,6 +28,7 @@
     <button id="refresh" class="ghost" type="button">حدّث الفهرس</button>
     <button id="whatsnew" class="ghost" type="button">ما الجديد <span id="whatsnew-n" class="pillcount" hidden></span></button>
     <button id="settings" class="ghost" type="button">الإعدادات</button>
+    <button id="help" class="ghost" type="button">مساعدة</button>
   </div>
 </header>
 
@@ -41,6 +42,15 @@
       <option value="newest">الأحدث</option>
       <option value="downloads">الأكثر تنزيلاً</option>
       <option value="az">الاسم (أ–ي)</option>
+      <option value="status">ما يحتاج انتباهك أولاً</option>
+    </select>
+    <label for="show">اعرض</label>
+    <select id="show">
+      <option value="">الكل</option>
+      <option value="mine">ألعابي على هذا الجهاز</option>
+      <option value="installed">التعريبات المثبّتة</option>
+      <option value="updates">لها تحديث</option>
+      <option value="new">المضافة حديثاً</option>
     </select>
     <label for="scope">نوع التعريب</label>
     <select id="scope">
@@ -55,11 +65,14 @@
       <span class="withwhy">
         <button id="installall" class="secondary" type="button" aria-describedby="installall-why">ثبّت كل تعريبات ألعابي</button>
         <span id="installall-why" class="why" hidden></span>
+        <button id="updateall" class="secondary" type="button" hidden>حدّث كل التعريبات</button>
       </span>
     </div>
     <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس. «ثبّت كل تعريبات ألعابي» يثبّت التعريب لكل لعبة جاهزة هنا، واحدة بعد الأخرى، ويتوقف عند أول مشكلة ليخبرك.</p>
     <ul id="mine-grid" class="grid" role="list"></ul>
   </section>
+
+  <section id="nogames" class="nogames" aria-labelledby="nogames-h" hidden></section>
 
   <section id="all" aria-labelledby="all-h" tabindex="-1">
     <div class="sechead">
@@ -72,7 +85,11 @@
 
 <footer class="foot">
   <a id="request" href="https://fastkiwi.app/ar/games/requests/">اطلب تعريب لعبة</a>
+  <button id="popular" class="linkish" type="button">الأكثر طلباً</button>
+  <button id="thanks" class="linkish" type="button">شكراً للمعرّبين</button>
   <button id="diag" class="linkish" type="button">أنشئ ملف تشخيص</button>
+  <button id="storage" class="linkish" type="button">مساحة التخزين</button>
+  <button id="transfer" class="linkish" type="button">انقل تعريباتي إلى جهاز آخر</button>
   <button id="restoreall" class="linkish" type="button">أزل كل التعريبات</button>
   <span class="small soft">الإصدار <span id="ver" dir="ltr"></span></span>
   <button id="quit" class="ghost" type="button">أغلق البرنامج</button>
@@ -80,6 +97,9 @@
 
 <dialog id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
   <form method="dialog" class="dlg">
+    <button id="dlg-x" class="iconbtn dlg-x" type="button" aria-label="أغلق النافذة">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
     <h2 id="dlg-title"></h2>
     <div id="dlg-body"></div>
     <div class="dlg-actions" id="dlg-actions"></div>
@@ -87,6 +107,9 @@
 </dialog>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<script src="/static/core.js"></script>
+<script src="/static/screens.js"></script>
+<script src="/static/cards.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

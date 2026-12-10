@@ -12,9 +12,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
-from fixtures import LibCase, tree
-
 from arrabha_library import server
+from fixtures import LibCase, tree
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -54,6 +53,9 @@ class Client:
                 return j
             time.sleep(0.05)
         raise AssertionError("job did not finish")
+
+
+STARTUP_BUDGET_S = 8.0
 
 
 def wait_up(port: int) -> Client:
@@ -132,7 +134,15 @@ class E2E(LibCase):
         p = subprocess.Popen([sys.executable, "-m", "arrabha_library", "--no-browser", "--port", str(port)], cwd=REPO,
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
+            t0 = time.monotonic()
             c = wait_up(port)
+            t1 = time.monotonic()
+            c.get("/api/state")                                  # the first page's data
+            t2 = time.monotonic()
+            print(f"\n[e2e] startup: server up {t1 - t0:.2f} s, first state {t2 - t1:.2f} s")
+            # a budget well above what a slow CI machine needs: it catches a start that became much slower
+            self.assertLess(t1 - t0, STARTUP_BUDGET_S, "the app takes too long to start")
+            self.assertLess(t2 - t1, STARTUP_BUDGET_S, "the first page data takes too long")
             self._check_list_and_search(c)
             before = tree(self.game_dir)
             j = c.job("/api/install", {"id": "fake-game"})

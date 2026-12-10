@@ -57,14 +57,16 @@ class LibCase(unittest.TestCase):
                                                 "ARRABHA_STEAM_LIBS": str(self.lib),
                                                 "ARRABHA_LIBRARY_CATALOG": str(self.root / "cat" / "catalog.json"),
                                                 "USERPROFILE": str(self.root / "user"),
-                                                "ARRABHA_EPIC_MANIFESTS": str(self.root / "epic")})
+                                                "ARRABHA_EPIC_MANIFESTS": str(self.root / "epic"),
+                                                "ARRABHA_XBOX_DIRS": str(self.root / "xbox")})
         self.env.start()
         self.gog = {}                       # never the real registry, never the real Run key or notifications
         self.patches = [mock.patch("arrabha_library.stores.gog_registry", side_effect=lambda: self.gog),
                         mock.patch("arrabha_library.settings.run_key_set", side_effect=AssertionError("real Run key")),
                         mock.patch("arrabha_library.settings.run_key_delete", side_effect=AssertionError("real Run key")),
                         mock.patch("arrabha_library.news.notify", side_effect=AssertionError("real notification")),
-                        mock.patch("arrabha_library.net._sleep", lambda s: None)]
+                        mock.patch("arrabha_library.net._sleep", lambda s: None),
+                        mock.patch("arrabha_library.server.WARM_COVERS", False)]       # no picture fetch in the background
         for p in self.patches:
             p.start()
         self.tasks = NOT_RUNNING

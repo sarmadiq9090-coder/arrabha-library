@@ -9,11 +9,18 @@
 * قبل الكتابة نحفظ نسخة احتياطية من كل ملف سيُستبدل، ونكتب سجلّاً بكل ما نفعله؛ وإن انقطع التثبيت أرجعنا اللعبة
   إلى ما كانت عليه عند التشغيل التالي.
 * الإزالة تُرجع ملفات اللعبة الأصلية، ولا تحذف ملفاً تغيّر بعد التثبيت (تخبرك باسمه).
-* لا يعمل التثبيت أو الإزالة وSteam أو اللعبة تعمل.
+* لا يعمل التثبيت أو الإزالة واللعبة تعمل، أو وSteam يحدّثها (يمكن أن يبقى Steam مفتوحاً).
 * «عطّل التعريب» يُرجع اللعبة إلى أصلها ويحفظ ملفات التعريب جانباً، و«فعّل» يعيدها دون تنزيل.
 * «ارجع للنسخة السابقة» بعد أي تحديث للتعريب، دون إنترنت.
 * «تبنَّ التعريب» لتعريب ثبّتّه يدوياً من قبل، و«أنشئ ملف تشخيص» تراجعه كاملاً قبل حفظه ولا يُرسل تلقائياً.
-* لا يشغّل البرنامج أي ملف نزّله، أبداً.
+* لا يشغّل البرنامج أي ملف تعريب نزّله، أبداً. الملف الوحيد الذي قد يشغّله هو مثبّت تحديثه هو، حين تضغط «ثبّت الآن»،
+  وبعد التحقق من بصمته في الفهرس الموقّع (وإن لم يكن الفهرس موقّعاً يفتح لك المجلد فقط).
+* يخبرك إن أعاد Steam ملفات لعبة إلى الإنجليزية، ويكتشف نسخ Game Pass ومتجر مايكروسوفت ويشرح لماذا لا يُثبَّت
+  عليها التعريب. وفيه صفحة «مساعدة» وشاشة «مساحة التخزين».
+* «اطلب تعريب لعبة» يفتح صفحة الطلبات في موقعنا والاسم مكتوب (بلا حساب)، و«الأكثر طلباً» و«شكراً للمعرّبين».
+* «أخبرني حين يصير معرّباً»، وزر «افتحه في مكتبة عرّبها» في صفحات الموقع (`arrabha://game/<id>`)، و«انقل تعريباتي
+  إلى جهاز آخر»، وإعادة التعريب تلقائياً إن أرجعه Steam (اختياري)، وتحديثات أصغر تنزّل التغييرات فقط.
+* للمعرّبين: [docs/translators.md](docs/translators.md) وأداتا `make_translation.py` و`make_patch.py`.
 
 التشغيل: `python -m arrabha_library` (تفتح نافذة Edge خاصة بالبرنامج).
 
@@ -29,14 +36,26 @@ python -m arrabha_library                 # server on 127.0.0.1 + an Edge --app 
 python -m arrabha_library --no-browser --port 8765
 python -m arrabha_library --restore-all [result.json]    # remove every installed translation (uninstaller step)
 python -m pytest -q tests                 # or: python -m unittest discover -s tests
-python tools/demo_server.py <new-folder> [--slow]        # the UI on fake data only
+python tools/demo_server.py <new-folder> [--slow] [--no-games --installed ""] [--app-update] [--many 1000]   # the UI on fake data only
 python tools/build_installer.py [--iss-only]             # Inno Setup per-user installer (needs ISCC.exe)
+python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]   # fail on any entry the app would skip, a bad zip, sha256/size or removal list
+python tools/winget_manifest.py --url <asset URL> --installer <exe>   # winget manifests (docs/distribution.md)
+python tools/make_translation.py <folder> --id ... --version ...   # a translator's zip + catalog entry (docs/translators.md)
+python tools/make_patch.py <old.zip> <new.zip> --out <patch.zip>   # a smaller update: only the changed files
+ruff check . && mypy                      # code checks (settings in pyproject.toml; CI job "lint")
+node tests/ui/ui.test.cjs                 # the page in Chromium + axe-core accessibility (npm i --prefix tests/ui playwright axe-core)
 ```
 
 Env (tests / demos): `ARRABHA_LIBRARY_CATALOG` (URL or file), `ARRABHA_STEAM_LIBS` (os.pathsep-separated library
-roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibrary`), `ARRABHA_LIBRARY_EDGE=none`.
+roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibrary`), `ARRABHA_LIBRARY_EDGE=none`,
+`ARRABHA_XBOX_DIRS` (Game Pass / Microsoft Store roots instead of `<drive>:\XboxGames`).
 
-Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `net.py`, `counts.py`, `jobs.py`,
-`covers.py`, `diagnostics.py`, `server.py`, `launcher.py`, `web/`), `tests/`, `tools/`, `docs/` (catalog format, screenshots in `docs/shots/`).
+Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `zipcheck.py` (the zip safety check), `net.py`, `counts.py`, `jobs.py`,
+`covers.py`, `diagnostics.py`, `stores.py` (Epic / GOG / Game Pass), `storage.py`, `selfupdate.py`, `changes.py`
+(«ما الجديد في المكتبة»: add the new version on top), `news.py`, `popular.py` («الأكثر طلباً», followed games),
+`transfer.py` («انقل تعريباتي»), `patch.py` (smaller updates), `health.py` (the self-check at start), `server.py`, `launcher.py`
+(also `arrabha://game/<id>`),
+`web/` (`core.js`, `screens.js`, `cards.js`, `app.js`, loaded in that order)), `tests/`, `tools/`, `docs/` (catalog format,
+translators, distribution, screenshots in `docs/shots/`).
 
 Fonts: Lalezar and Mada, SIL Open Font License 1.1 (`arrabha_library/web/fonts/OFL-*.txt`).

@@ -46,8 +46,12 @@ def snapshot(games: list[dict]) -> dict:
 
 def open_app(games: list[dict]) -> list[dict]:
     """Called once per app start with the loaded catalog: what is new since the last open; then remember now."""
+    from . import popular
     s = settings.load()
     items = whats_new(games, s["seen_versions"])
+    came = popular.arrived(games)                  # «أخبرني حين يصير معرّباً»: said in the banner until «حسناً»
+    if came:
+        add_pending(came)
     if games:
         seen = dict(s["seen_versions"] or {})
         seen.update(snapshot(games))
@@ -72,18 +76,70 @@ def dismiss() -> None:
     news_file().unlink(missing_ok=True)
 
 
-def check(games: list[dict]) -> list[dict]:
-    """Updates for installed translations and new translations for games found on this PC (not seen before)."""
+def add_pending(items: list[dict]) -> None:
+    """Add to the banner's list (a later background check replaces the rest, never these)."""
+    have = pending()
+    keys = {(x.get("id"), x.get("kind")) for x in have}
+    write_json(news_file(), {"date": today(), "items": have + [x for x in items if (x["id"], x["kind"]) not in keys]})
+
+
+def broken(g: dict, j: dict) -> str:
+    """'game_updated' (Steam updated the game since the install), 'reverted' (Steam put its own files back: a
+    verify of the game files, or an update that touched ours) or ''. Read only; a failure reads as ''."""
     from . import installer
+    if j.get("state") != "installed":
+        return ""
+    try:
+        loc = installer.locate(g)
+        if loc and j.get("build_id") and loc.get("buildid") and loc["buildid"] != j["build_id"]:
+            return "game_updated"
+        v = installer.verify(g["id"], quick=True)
+        return "reverted" if v["reverted"] or v["missing"] else ""
+    except Exception:  # noqa: BLE001 - a background check never fails on one game
+        log.info("background check of %s failed", g.get("id"), exc_info=True)
+        return ""
+
+
+def reapply(g: dict, j: dict, why: str) -> bool:
+    """«أعد التعريب تلقائياً» (opt-in): put the translation back after Steam undid it, only when it is known to fit
+    the game's build now (tested on it, or the same build it was installed on). The usual checks apply (game closed,
+    Steam not updating it, verified download, the previous state back on failure). True when it worked."""
+    from . import installer
+    try:
+        loc = installer.locate(g)
+        same = bool(loc and loc.get("buildid") and loc["buildid"] == j.get("build_id"))
+        if not (installer.build_match(g, loc) is True or (why == "reverted" and same)):
+            return False
+        return bool(installer.reinstall(g, False).get("ok"))
+    except Exception:  # noqa: BLE001 - not done: the user is told as before
+        log.info("auto re-apply of %s not done", g.get("id"), exc_info=True)
+        return False
+
+
+def check(games: list[dict]) -> list[dict]:
+    """Updates for installed translations, installed translations Steam undid (said once per game until fixed), and
+    new translations for games found on this PC (not seen before)."""
+    from . import installer, popular
     s = settings.load()
     seen = s["seen_versions"] or {}
     known = set(s["known_games"] or [])
+    alerted = dict(s["alerted"] or {})
     items, owned = [], []
     for g in games:
         j = installer.load_journal(g["id"])
         if j is not None:
             if j.get("version") != g.get("version") and g.get("install") == "copy":
                 items.append({"id": g["id"], "name_ar": g["name_ar"], "kind": "update", "version": g.get("version", "")})
+            why = broken(g, j)
+            if why and s["auto_reapply"] and g.get("install") == "copy" and reapply(g, j, why):
+                alerted.pop(g["id"], None)
+                items.append({"id": g["id"], "name_ar": g["name_ar"], "kind": "reapplied", "version": g.get("version", "")})
+                continue
+            if not why:
+                alerted.pop(g["id"], None)        # fixed: a later revert is said again
+            elif alerted.get(g["id"]) != f"{why}:{j.get('time', '')}":
+                alerted[g["id"]] = f"{why}:{j.get('time', '')}"
+                items.append({"id": g["id"], "name_ar": g["name_ar"], "kind": why, "version": j.get("version", "")})
             continue
         try:
             loc = installer.locate(g)
@@ -93,8 +149,8 @@ def check(games: list[dict]) -> list[dict]:
             owned.append(g["id"])
             if g["id"] not in seen and g["id"] not in known:
                 items.append({"id": g["id"], "name_ar": g["name_ar"], "kind": "owned_new", "version": g.get("version", "")})
-    settings.update(known_games=sorted(known | set(owned)))
-    return items
+    settings.update(known_games=sorted(known | set(owned)), alerted=alerted)
+    return popular.arrived(games) + items
 
 
 def notify(title: str, text: str) -> bool:
@@ -129,10 +185,22 @@ def run_background(force: bool = False) -> dict:
         return {"ran": True, "items": []}
     items = check(cat["games"])
     if items:
-        write_json(news_file(), {"date": today(), "items": items})
+        kept = [x for x in pending() if x.get("kind") == "followed"]          # not yet seen in the app
+        write_json(news_file(), {"date": today(), "items": kept + [x for x in items if x not in kept]})
         ups = sum(1 for x in items if x["kind"] == "update")
-        new = len(items) - ups
+        undone = [x["name_ar"] for x in items if x["kind"] in ("reverted", "game_updated")]
+        came = [x["name_ar"] for x in items if x["kind"] == "followed"]
+        back = [x["name_ar"] for x in items if x["kind"] == "reapplied"]
+        new = len(items) - ups - len(undone) - len(came) - len(back)
         parts = []
+        if back:
+            parts.append("أعدنا التعريب العربي تلقائياً في " + "، ".join(back[:3]) + (" وغيرها" if len(back) > 3 else "")
+                         + " بعد أن أرجعه Steam")
+        if came:
+            parts.append("صار معرّباً ما طلبتَ أن نخبرك به: " + "، ".join(came[:3]) + (" وغيرها" if len(came) > 3 else ""))
+        if undone:
+            parts.append("توقّف التعريب العربي في " + "، ".join(undone[:3]) + (" وغيرها" if len(undone) > 3 else "")
+                         + " لأن Steam حدّث اللعبة أو أرجع ملفاتها")
         if ups:
             parts.append(f"تحديث لـ {ups} من تعريباتك")
         if new:

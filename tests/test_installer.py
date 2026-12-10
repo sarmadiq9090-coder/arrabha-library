@@ -3,10 +3,9 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from fixtures import APPID, APPID2, V1, V2, LibCase, make_zip, sha, tree
-
-from arrabha_library import catalog, installer, steam
+from arrabha_library import catalog, installer
 from arrabha_library.common import LibraryError
+from fixtures import APPID, APPID2, V1, V2, LibCase, make_zip, sha, tree
 
 
 class Crash(BaseException):

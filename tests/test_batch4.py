@@ -2,16 +2,14 @@
 journals, plain messages, default font, dark-theme contrast, the download folder button."""
 import hashlib
 import io
-import json
 import os
 import re
 from pathlib import Path
 from unittest import mock
 
-from fixtures import LibCase, tree
-
 from arrabha_library import installer, jobs, net, server, settings
 from arrabha_library.common import LibraryError
+from fixtures import LibCase, tree
 
 
 class Resp(io.BytesIO):

@@ -5,9 +5,9 @@ import hashlib
 import http.client
 import json
 import logging
+import os
 import re
 import time
-import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -20,7 +20,7 @@ from .common import LibraryError
 ALLOWED_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
                            "fastkiwi.app"})
 MAX_REDIRECTS = 5
-TIMEOUT = 60
+TIMEOUT = 30                         # per connect / per read: a stalled connection is noticed (and retried) sooner
 UA = "ArrabhaLibrary"
 log = logging.getLogger("arrabha_library")
 
@@ -32,7 +32,7 @@ BIG_AR = "الملف أكبر من الحجم المذكور في الفهرس،
 API_HOST = "api.github.com"          # download counts only (counts.py), never a file download
 
 
-def allowed_url(url: str, hosts: frozenset = ALLOWED_HOSTS) -> bool:
+def allowed_url(url: object, hosts: frozenset = ALLOWED_HOSTS) -> bool:
     """https, an allowed host exactly, no credentials, no port other than 443."""
     if not isinstance(url, str) or len(url) > 2048:
         return False
@@ -99,7 +99,9 @@ def _stream(resp, cap: int, sink, start: int = 0, h=None) -> tuple[int, str]:
     while True:
         try:
             b = resp.read(1 << 20)
-        except (OSError, http.client.HTTPException) as e:
+        except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:
+            if jobs.cancelled():                 # the cancel shut the connection under the read
+                raise LibraryError(jobs.CANCELLED_AR, "cancelled") from e
             raise LibraryError(NET_AR.format(why="انقطع الاتصال أثناء التنزيل"), "network", str(e)[:200]) from e
         if not b:
             break
@@ -139,6 +141,9 @@ def fetch_file(url: str, dest: Path, cap: int, sha256: str) -> Path:
             jobs.note("")
             return p
         except LibraryError as e:
+            if jobs.cancelled():
+                jobs.note("")
+                raise LibraryError(jobs.CANCELLED_AR, "cancelled") from e
             if e.code != "network" or delay is None:
                 jobs.note("")
                 raise
@@ -187,6 +192,10 @@ def fetch_once(url: str, dest: Path, cap: int, sha256: str) -> Path:
                 part.unlink(missing_ok=True)                  # 416: the part is not a prefix of this file
                 start = 0
                 resp = _open(url)
+            closer = lambda r=resp: _shut(r)     # noqa: E731 - «ألغِ التنزيل» while a read is stalled
+            jobs.on_cancel(closer)
+            if jobs.cancelled():
+                closer()
             with resp:
                 status = getattr(resp, "status", 200)
                 h = hashlib.sha256()
@@ -208,6 +217,7 @@ def fetch_once(url: str, dest: Path, cap: int, sha256: str) -> Path:
                     continue
                 raise LibraryError("الملف المنزَّل لا يطابق البصمة (sha256) في الفهرس، فرفضناه ولم نغيّر شيئاً.",
                                    "sha256", digest)
+            jobs.off_cancel(closer)
             os.replace(part, dest)
             side.unlink(missing_ok=True)
             return dest
@@ -221,6 +231,17 @@ def fetch_once(url: str, dest: Path, cap: int, sha256: str) -> Path:
             side.unlink(missing_ok=True)
             raise
     raise LibraryError("تعذّر التنزيل.", "network")
+
+
+def _shut(resp) -> None:
+    """Shut the socket under an open response: a read blocked in another thread returns at once."""
+    import socket
+    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 def _range_start(resp) -> int:
