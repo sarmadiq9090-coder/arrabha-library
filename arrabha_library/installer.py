@@ -457,7 +457,7 @@ def status(game: dict) -> dict:
             out.update(state="game_updated", message_ar=UPDATED_AR)
         else:
             try:
-                v = verify(game["id"])
+                v = verify(game["id"], quick=True)
             except (OSError, LibraryError):
                 v = None
             if v and (v["reverted"] or v["missing"]):
@@ -503,7 +503,21 @@ def _obtain_zip(game: dict) -> Path:
         raise LibraryError(net.HOST_AR, "host", str(game.get("zip_url"))[:200])
     dl = _dir("downloads")
     _need_space(dl, cap * 2)
-    return net.fetch_file(game["zip_url"], dl / f"{game['id']}.zip", cap, game["sha256"])
+    urls = [game["zip_url"]] + [u for u in game.get("mirrors") or [] if net.allowed_url(u)]
+    for n, url in enumerate(urls):
+        try:
+            return net.fetch_file(url, dl / f"{game['id']}.zip", cap, game["sha256"])
+        except LibraryError as e:
+            # a mirror is tried only when this host could not be reached / answered with an error; a file that
+            # does not match its sha256 (or a cancel) is never "fixed" by downloading it elsewhere
+            if e.code not in ("network", "http") or n == len(urls) - 1:
+                raise
+            log.warning("download of %s from %s failed (%s): trying mirror %d", game["id"], url, e.code, n + 1)
+            jobs.note(MIRROR_AR)
+    raise LibraryError("تعذّر التنزيل.", "network")
+
+
+MIRROR_AR = "تعذّر التنزيل من الرابط الأول، نجرب رابطاً احتياطياً…"
 
 
 def _parents(rel: str) -> list[str]:
@@ -977,9 +991,30 @@ def download_only(game: dict, folder: str | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- verify and repair
-def verify(gid: str) -> dict:
+_HASHES: dict[str, tuple[int, int, str]] = {}     # path -> (size, mtime_ns, sha256): the card states only
+
+
+def _quick_sha(p: Path) -> str:
+    """sha256 of ``p``, re-hashed only when its size or modification time changed since the last time: every page
+    refresh re-checks every installed translation, which must not re-read hundreds of MB each time. The explicit
+    «افحص التعريب» always re-reads everything."""
+    st = p.stat()
+    key = str(p)
+    hit = _HASHES.get(key)
+    if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+        return hit[2]
+    sha = sha256_file(p)
+    if len(_HASHES) > 50000:
+        _HASHES.clear()
+    _HASHES[key] = (st.st_size, st.st_mtime_ns, sha)
+    return sha
+
+
+def verify(gid: str, quick: bool = False) -> dict:
     """Re-hash the files we wrote. {ok, missing / changed (added files), reverted (replaced files back to their
-    original: Steam verify), update_changed (replaced files now something else: reported, never touched)}."""
+    original: Steam verify), update_changed (replaced files now something else: reported, never touched)}.
+    ``quick`` (the card states): a file whose size and time did not change since its last hash is not re-read."""
+    digest = _quick_sha if quick else sha256_file
     j = _need_state(load_journal(gid))
     game_dir = Path(j["game_dir"])
     missing, changed, reverted, upd = [], [], [], []
@@ -987,14 +1022,14 @@ def verify(gid: str) -> dict:
         p = safe_dst(game_dir, rel)
         if not p.is_file():
             missing.append(rel)
-        elif sha256_file(p) != sha:
+        elif digest(p) != sha:
             changed.append(rel)
     for rel, rec in j["replaced"].items():
         p = safe_dst(game_dir, rel)
         if not p.is_file():
             missing.append(rel)
             continue
-        cur = sha256_file(p)
+        cur = digest(p)
         if cur == rec["written"]:
             continue
         (reverted if cur == rec["sha256"] and not rec.get("unknown") else upd).append(rel)

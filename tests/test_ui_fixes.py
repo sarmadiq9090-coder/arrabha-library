@@ -106,7 +106,7 @@ class Precheck(LibCase):
     def test_all_ready(self):
         r = server.precheck(self.game())
         self.assertTrue(r["ready"], r)
-        self.assertEqual([c["key"] for c in r["checks"]], ["game", "build", "running", "space", "mods"])
+        self.assertEqual([c["key"] for c in r["checks"]], ["game", "build", "running", "space", "write", "mods"])
 
     def test_steam_running_blocks_with_the_next_step(self):
         self.tasks = '"steam.exe","9","Console","1","1 K"\n'
@@ -134,6 +134,26 @@ class Precheck(LibCase):
         r = server.precheck(self.game())
         self.assertTrue(r["ready"])
         self.assertIsNone(next(c for c in r["checks"] if c["key"] == "build")["ok"])
+
+    def test_not_writable(self):
+        real = Path.write_bytes
+
+        def deny(self_, data):
+            if self_.name.startswith(".arrabha-write-test-"):
+                raise PermissionError(13, "Access is denied")
+            return real(self_, data)
+        with mock.patch.object(Path, "write_bytes", deny):
+            r = server.precheck(self.game())
+        self.assertFalse(r["ready"])
+        self.assertFalse(next(c for c in r["checks"] if c["key"] == "write")["ok"])
+        self.assertEqual(list(self.game_dir.glob(".arrabha-write-test-*")), [])
+
+    def test_long_paths(self):
+        with mock.patch.object(server, "MAX_PATH_CHARS", 10), mock.patch.object(server, "long_paths_enabled",
+                                                                                return_value=False):
+            r = server.precheck(self.game())
+        self.assertFalse(r["ready"])
+        self.assertIn("paths", [c["key"] for c in r["checks"]])
 
     def test_no_space(self):
         with mock.patch.object(installer, "_space", return_value=1 << 20):
@@ -242,3 +262,57 @@ class SlowRequestLog(LibCase):
             httpd.shutdown()
             httpd.server_close()
         self.assertTrue(any("slow request: GET /api/ping" in x for x in cm.output), cm.output)
+
+
+class Mirrors(LibCase):
+    URL = "https://github.com/o/r/releases/download/v1/a.zip"
+    MIRROR = "https://fastkiwi.app/mirror/a.zip"
+
+    def test_mirror_after_a_network_failure_only(self):
+        g = dict(self.game(), zip_url=self.URL, mirrors=[self.MIRROR])
+        g.pop("zip_local", None)
+        tried = []
+
+        def fetch(url, dest, cap, sha):
+            tried.append(url)
+            if url == self.URL:
+                raise LibraryError("x", "network")
+            dest.write_bytes(b"zip")
+            return dest
+        with mock.patch.object(net, "fetch_file", side_effect=fetch):
+            self.assertTrue(installer._obtain_zip(g).is_file())
+        self.assertEqual(tried, [self.URL, self.MIRROR])
+        tried.clear()
+
+        def bad_sha(url, dest, cap, sha):
+            tried.append(url)
+            raise LibraryError("x", "sha256")
+        with mock.patch.object(net, "fetch_file", side_effect=bad_sha), self.assertRaises(LibraryError):
+            installer._obtain_zip(g)
+        self.assertEqual(tried, [self.URL])                     # a wrong file is never "fixed" elsewhere
+
+    def test_catalog_mirrors_checked(self):
+        from arrabha_library import catalog
+        self.games[0]["mirrors"] = ["https://evil.example/a.zip"]
+        self.write_catalog()
+        self.assertEqual(catalog.load()["games"], [])
+        self.games[0]["mirrors"] = [self.MIRROR]
+        self.write_catalog()
+        self.assertEqual(self.game()["mirrors"], [self.MIRROR])
+
+
+class QuickHashes(LibCase):
+    def test_card_state_does_not_reread_unchanged_files(self):
+        installer.install(self.game())
+        installer._HASHES.clear()
+        with mock.patch.object(installer, "sha256_file", wraps=installer.sha256_file) as h:
+            installer.verify("fake-game", quick=True)
+            n = h.call_count
+            self.assertGreater(n, 0)
+            installer.verify("fake-game", quick=True)
+            self.assertEqual(h.call_count, n)                   # nothing re-read
+            installer.verify("fake-game")
+            self.assertGreater(h.call_count, n)                 # «افحص التعريب» re-reads everything
+        p = self.game_dir / "Data" / "ar" / "new.txt"
+        p.write_bytes(b"changed by someone")
+        self.assertIn("Data/ar/new.txt", installer.verify("fake-game", quick=True)["changed"])

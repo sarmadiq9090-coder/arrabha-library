@@ -40,3 +40,24 @@ jobs:
       - run: >-
           python -m pytest -q tests --ignore=tests/test_e2e.py
           --deselect tests/test_batch3.py::Background::test_launcher_background_flag
+
+  ui:
+    # The page in a real browser on the demo's fake data (tests/ui/ui.test.cjs): the guide, chained dialogs,
+    # the pre-install check, the manual steps, the filters.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save --prefix tests/ui playwright@1.63.0
+      - run: npx --prefix tests/ui playwright install --with-deps chromium
+      - run: node tests/ui/ui.test.cjs
+        env:
+          PYTHON: python

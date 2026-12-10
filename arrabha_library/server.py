@@ -217,6 +217,44 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "games": [_card(g) for g in games]}
 
 
+MAX_PATH_CHARS = 259                     # MAX_PATH (260) minus the terminating NUL
+
+
+def long_paths_enabled() -> bool:
+    """Windows' «LongPathsEnabled» (off by default): only then may a file path be longer than 259 characters.
+    Elsewhere (tests on Linux) there is no such limit."""
+    if os.name != "nt":
+        return True
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
+            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
+def _not_writable(game_dir: Path, rels: list[str]) -> str:
+    """'' when a file can be created (then deleted) in the game folder and in each existing folder the translation
+    writes into (at most 20); else the first folder that refused, relative to the game folder."""
+    dirs = [game_dir]
+    for r in rels:
+        parent = game_dir.joinpath(*r.split("/")[:-1])
+        if parent not in dirs and parent.is_dir():
+            dirs.append(parent)
+    for d in dirs[:20]:
+        probe = d / f".arrabha-write-test-{secrets.token_hex(4)}"
+        try:
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError:
+            try:
+                probe.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return "." if d == game_dir else d.relative_to(game_dir).as_posix()
+    return ""
+
+
 def precheck(g: dict) -> dict:
     """«الفحص قبل التثبيت»: read only. Each check {key, ok: True|False|None (a warning), text_ar, fix_ar}; ``ready``
     when nothing blocks (a version warning still needs the card's confirm box)."""
@@ -268,6 +306,19 @@ def precheck(g: dict) -> dict:
             add("space", True, f"مساحة القرص كافية ({free >> 30} غيغابايت متاحة).")
     except OSError:
         add("space", None, "تعذّر قياس مساحة القرص.")
+    game_dir = Path(loc["dir"])
+    rels = list((g.get("removal") or {}).get("delete") or []) + list((g.get("removal") or {}).get("restore") or [])
+    denied = _not_writable(game_dir, rels)
+    if denied:
+        add("write", False, "لا نملك صلاحية الكتابة في مجلد اللعبة (" + denied + ").",
+            "قد يكون المجلد محمياً أو على قرص للقراءة فقط. انقل اللعبة من Steam إلى مكتبة أخرى "
+            "(خصائص ← الملفات المثبّتة ← انقل مجلد التثبيت) ثم اضغط «أعد الفحص».")
+    else:
+        add("write", True, "يمكننا الكتابة في مجلد اللعبة.")
+    longest = max((len(str(game_dir.joinpath(*r.split("/")))) for r in rels), default=0)
+    if longest > MAX_PATH_CHARS and not long_paths_enabled():
+        add("paths", False, f"مسار بعض ملفات التعريب طويل جداً على ويندوز ({longest} حرفاً، والحد {MAX_PATH_CHARS}).",
+            "انقل اللعبة إلى مكتبة Steam بمسار أقصر (مثل D:\\SteamLibrary) ثم اضغط «أعد الفحص».")
     mods = installer.other_mods(g, loc)
     if mods:
         add("mods", False, "في مجلد اللعبة تعديلات أخرى: " + "، ".join(mods) + ".",

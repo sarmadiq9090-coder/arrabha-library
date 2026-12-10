@@ -177,6 +177,10 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
         out["zip_local"] = str(Path(base_dir).joinpath(*zurl.replace("\\", "/").split("/")))
     else:
         return None, "zip_url must be https on an allowed host"
+    mir = g.get("mirrors", [])                  # the same zip elsewhere: tried in order when zip_url cannot be reached
+    if not isinstance(mir, list) or len(mir) > 5 or any(not net.allowed_url(u) for u in mir):
+        return None, "mirrors must be a list of at most 5 https URLs on allowed hosts"
+    out["mirrors"] = [u for u in mir if u != out["zip_url"]]
     sha = g.get("sha256")
     if not isinstance(sha, str) or not _HEX64.match(sha):
         return None, "bad sha256"

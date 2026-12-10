@@ -23,6 +23,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `page` | URL | yes | https page on an allowed host |
 | `note_ar` | string | no | honest note shown on the card (≤ 2000 chars) |
 | `zip_url` | URL | copy: yes | https on an allowed host (see below) |
+| `mirrors` | array | no | up to 5 https URLs on allowed hosts with the SAME zip (same `sha256`), tried in order only when `zip_url` cannot be reached or answers an HTTP error (never after a sha256 mismatch). |
 | `sha256` | hex64 | copy: yes | sha256 of the zip; anything else is refused |
 | `size` | int | copy: yes | zip size in bytes (download cap = size + 64 KiB) |
 | `removal` | object | copy: yes | `{"delete": [...], "dirs": [...], "restore": [...]}`: plain relative paths. Every file in the zip must be listed in `delete` or `restore`, else the zip is refused. Removal itself is driven by the install journal, not by this list. |
