@@ -231,3 +231,16 @@ class LinkOnly(LibCase):
         self.assertEqual(launcher.link_only(["arrabha://game/x", "--restore-all", "r.json"]), ["arrabha://game/x"])
         self.assertEqual(launcher.link_only(["--restore-all", "arrabha://game/x\""]), ["arrabha://game/x\""])
         self.assertEqual(launcher.link_only(["--no-browser", "--port", "1"]), ["--no-browser", "--port", "1"])
+
+
+class ReleaseNotes(LibCase):
+    def test_every_version_since_the_last_release(self):
+        import release_notes
+
+        from arrabha_library import VERSION
+        text = release_notes.notes("abc  ArrabhaLibrary-Setup-x.exe", "1.0.1")
+        self.assertIn(f"مكتبة عرّبها {VERSION}", text)
+        self.assertIn("**1.0.2**", text)
+        self.assertIn("abc  ArrabhaLibrary-Setup-x.exe", text)
+        self.assertNotIn("**1.0.1**", text)
+        self.assertIn("ما الجديد", release_notes.notes("", ""))
