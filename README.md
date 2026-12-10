@@ -18,6 +18,7 @@
 * يخبرك إن أعاد Steam ملفات لعبة إلى الإنجليزية، ويكتشف نسخ Game Pass ومتجر مايكروسوفت ويشرح لماذا لا يُثبَّت
   عليها التعريب. وفيه صفحة «مساعدة» وشاشة «مساحة التخزين».
 * «اطلب تعريب لعبة» يفتح صفحة الطلبات في موقعنا والاسم مكتوب (بلا حساب)، و«الأكثر طلباً» و«شكراً للمعرّبين».
+* تقييم التعريب بالنجوم وسبب واحد: «قيّم هذا التعريب» يفتح صفحة التقييم في موقعنا، والبطاقة تعرض تقييم اللاعبين (مجهول وتقريبي).
 * «أخبرني حين يصير معرّباً»، وزر «افتحه في مكتبة عرّبها» في صفحات الموقع (`arrabha://game/<id>`)، و«انقل تعريباتي
   إلى جهاز آخر»، وإعادة التعريب تلقائياً إن أرجعه Steam (اختياري)، وتحديثات أصغر تنزّل التغييرات فقط.
 * للمعرّبين: [docs/translators.md](docs/translators.md) وأداتا `make_translation.py` و`make_patch.py`.
@@ -52,7 +53,7 @@ roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibr
 
 Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `zipcheck.py` (the zip safety check), `net.py`, `counts.py`, `jobs.py`,
 `covers.py`, `diagnostics.py`, `stores.py` (Epic / GOG / Game Pass), `storage.py`, `selfupdate.py`, `changes.py`
-(«ما الجديد في المكتبة»: add the new version on top), `news.py`, `popular.py` («الأكثر طلباً», followed games),
+(«ما الجديد في المكتبة»: add the new version on top), `news.py`, `popular.py` («الأكثر طلباً», followed games), `ratings.py` (stars from the site's `data/ratings.json`, «قيّم هذا التعريب»),
 `transfer.py` («انقل تعريباتي»), `patch.py` (smaller updates), `health.py` (the self-check at start), `server.py`, `launcher.py`
 (also `arrabha://game/<id>`),
 `web/` (`core.js`, `screens.js`, `cards.js`, `app.js`, loaded in that order)), `tests/`, `tools/`, `docs/` (catalog format,
