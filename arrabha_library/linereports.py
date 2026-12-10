@@ -109,7 +109,7 @@ def load(gid: str, j: dict | None = None) -> list[tuple]:
             hit = _CACHE.get(gid)
             if hit and hit[0] == key:
                 return hit[1]
-        if sha256_file(p) != (j.get("added") or {}).get(INDEX_NAME):
+        if sha256_file(p) != ((j or {}).get("added") or {}).get(INDEX_NAME):
             log.info("line index of %s is not the installed file; ignored", gid)
             return []
         rows = [(i, ar, en, fold(ar), fold(en)) for i, ar, en in parse(p.read_bytes())]
