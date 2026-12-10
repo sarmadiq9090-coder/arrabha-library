@@ -109,6 +109,19 @@ class Precheck(LibCase):
         self.assertFalse(c["ok"])
         self.assertIn("أعد الفحص", c["fix_ar"])
 
+    def test_steam_open_but_idle_is_fine(self):
+        self.tasks = '"steam.exe","9","Console","1","1 K"\n'
+        acf = self.lib / "steamapps" / f"appmanifest_{APPID}.acf"
+        acf.write_text(acf.read_text(encoding="utf-8").replace('"buildid"', '"StateFlags"\t\t"4"\n\t"buildid"'),
+                       encoding="utf-8")
+        r = server.precheck(self.game())
+        self.assertTrue(r["ready"], r)
+        acf.write_text(acf.read_text(encoding="utf-8").replace('"StateFlags"\t\t"4"', '"StateFlags"\t\t"1026"'),
+                       encoding="utf-8")
+        r = server.precheck(self.game())
+        self.assertFalse(r["ready"])
+        self.assertIn("يحدّث", next(c for c in r["checks"] if c["key"] == "running")["text_ar"])
+
     def test_version_differs_is_a_warning(self):
         self.set_build(APPID, "FakeGame", "200")
         r = server.precheck(self.game())

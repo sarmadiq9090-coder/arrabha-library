@@ -38,7 +38,7 @@ def home() -> Path:
 
 
 def _known_downloads() -> Path | None:
-    """Windows' own Downloads folder (FOLDERID_Downloads): right even when the user moved it (OneDrive, D:\)."""
+    """Windows' own Downloads folder (FOLDERID_Downloads): right even when the user moved it (OneDrive, D:\\)."""
     if os.name != "nt":
         return None
     try:

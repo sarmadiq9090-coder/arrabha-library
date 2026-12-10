@@ -801,9 +801,10 @@ def _remove(gid: str) -> dict:
         return res
 
 
-RECOVER_WAIT_AR = ("انقطعت عملية سابقة للعبة «{name}» ولم نُكملها الآن لأن {why}. أغلق اللعبة وSteam ثم أغلق البرنامج "
-                   "وافتحه من جديد لنكملها؛ أبقينا السجلّ والنسخ الاحتياطية كما هي.")
+RECOVER_WAIT_AR = ("انقطعت عملية سابقة للعبة «{name}» ولم نُكملها الآن لأن {why}. أغلق اللعبة (وانتظر انتهاء أي تحديث لها في "
+                   "Steam) ثم أغلق البرنامج وافتحه من جديد لنكملها؛ أبقينا السجلّ والنسخ الاحتياطية كما هي.")
 RECOVER_WHY_AR = {"steam_running": "برنامج Steam يعمل الآن", "game_running": "اللعبة تعمل الآن",
+                  "steam_busy": "برنامج Steam يحدّث هذه اللعبة الآن",
                   "tasklist": "تعذّر التحقق من أن اللعبة مغلقة"}
 NO_FOLDER_AR = "لم نجد مجلد اللعبة (هل القرص مفصول؟)، فأبقينا السجلّ لنكمل حين يعود."
 UPDATE_MARK = "pending.json"           # in update-snap/<id>/: written before an update removes the old version

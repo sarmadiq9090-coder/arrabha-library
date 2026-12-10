@@ -247,10 +247,17 @@ def precheck(g: dict) -> dict:
         if names:
             add("running", False, "اللعبة تعمل الآن (" + "، ".join(names) + ").", "أغلق اللعبة ثم اضغط «أعد الفحص».")
         elif loc["source"] == "steam" and '"steam.exe"' in out:
-            add("running", False, "برنامج Steam يعمل الآن.",
-                "أغلقه تماماً: زر أيمن على أيقونته بجانب الساعة ← Exit، ثم اضغط «أعد الفحص».")
+            ss = steam.steam_state(Path(loc["dir"]))            # Steam open is fine while it leaves this game alone
+            if ss == "idle":
+                add("running", True, "اللعبة مغلقة، وSteam لا يحدّثها الآن (يمكن أن يبقى مفتوحاً).")
+            elif ss == "busy":
+                add("running", False, "برنامج Steam يحدّث هذه اللعبة أو ينزّلها الآن.",
+                    "انتظر حتى ينتهي التحديث (تراه في صفحة التنزيلات في Steam)، ثم اضغط «أعد الفحص».")
+            else:
+                add("running", False, "برنامج Steam يعمل الآن، ولم نستطع التأكد من أنه لا يحدّث اللعبة.",
+                    "أغلقه تماماً: زر أيمن على أيقونته بجانب الساعة ← Exit، ثم اضغط «أعد الفحص».")
         else:
-            add("running", True, "اللعبة" + (" وSteam" if loc["source"] == "steam" else "") + " مغلقة.")
+            add("running", True, "اللعبة مغلقة.")
     need = int(g.get("size") or 0) * 3 + (200 << 20)          # the zip, its unpacked copy and the backups, roughly
     try:
         free = min(installer._space(Path(loc["dir"])), installer._space(installer.home()))

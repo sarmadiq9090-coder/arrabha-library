@@ -328,7 +328,7 @@ $("settings").addEventListener("click", settingsDialog);
 const GUIDE = [
   ["ابحث عن لعبتك", "ألعابك التي لها تعريب تظهر أولاً في «ألعابك المتوافقة»."],
   ["اضغط «ثبّت التعريب»", "نحفظ نسخة من ملفات اللعبة الأصلية أولاً، وتزيل التعريب بضغطة متى شئت."],
-  ["أغلق Steam واللعبة قبل التثبيت", "إن نبّهك برنامج الحماية فلا تُطفئه؛ نخبرك كيف تسترجع الملف."],
+  ["أغلق اللعبة قبل التثبيت", "يمكن أن يبقى Steam مفتوحاً. إن نبّهك برنامج الحماية فلا تُطفئه؛ نخبرك كيف تسترجع الملف."],
 ];
 async function guide() {
   saveSetting({guide_done: true});           // saved first: the guide never comes back, even if the app is closed now
@@ -557,7 +557,7 @@ async function updateOne(g, st, confirmed) {
     for (const c of g.changes_ar) ul.append(el("li", {text: c}));
     body.push(el("h3", {text: "ما الجديد في هذه النسخة"}), ul);
   } else body.push(el("p", {class: "small soft", text: "لم يذكر المعرّب ما تغيّر في هذه النسخة."}));
-  body.push(el("p", {class: "small soft", text: "نحتفظ بالنسخة الحالية، فإن لم تعجبك الجديدة اختر «ارجع للنسخة السابقة». أغلق اللعبة وSteam قبل المتابعة."}));
+  body.push(el("p", {class: "small soft", text: "نحتفظ بالنسخة الحالية، فإن لم تعجبك الجديدة اختر «ارجع للنسخة السابقة». أغلق اللعبة قبل المتابعة."}));
   const ok = await dialog("تحديث تعريب «" + g.name_ar + "»", body, [{text: "لاحقاً", value: false}, {text: "حدّث الآن", value: true, cls: "primary"}]);
   if (ok) runJob("/api/update", g, {confirm_build: confirmed()});
 }
@@ -834,7 +834,7 @@ async function poll(id, g, again) {
       await load({quiet: true});
       const text = r.message_ar || (bad ? "لم تكتمل العملية." : "تمّ.");
       if (g && r.code === "antivirus") avNotice(g, text, again);
-      else if (again && ["steam_running", "game_running", "tasklist", "network"].includes(r.code)) {
+      else if (again && ["steam_running", "steam_busy", "game_running", "tasklist", "network"].includes(r.code)) {
         toast(text, true, {text: "أعد المحاولة", run: again});     // close Steam / reconnect, then one press
       } else toast(text, bad);
       return Object.assign({}, r, {_bad: bad});
@@ -848,7 +848,7 @@ async function removeOne(g) {
   const ok = await confirmDanger("إزالة تعريب «" + g.name_ar + "»", [
     "سنحذف ملفات التعريب التي أضفناها، ونُرجع ملفات اللعبة الأصلية من النسخة الاحتياطية.",
     "إن غيّر تحديثٌ للعبة أو أنت أحد ملفاتها بعد التثبيت، نتركه كما هو ونخبرك باسمه.",
-    "أغلق اللعبة وSteam قبل المتابعة."], "أزل التعريب");
+    "أغلق اللعبة قبل المتابعة."], "أزل التعريب");
   if (ok) runJob("/api/remove", g);
 }
 
@@ -866,7 +866,7 @@ async function playEnglish(g) {
 async function rollbackVersion(g, st) {
   const ok = await confirmDanger("الرجوع إلى نسخة التعريب " + st.previous_version, [
     "سنزيل نسخة التعريب الحالية (" + (st.installed_version || "") + ") ونثبّت النسخة السابقة المحفوظة على جهازك، دون تنزيل.",
-    "إن فشل ذلك أرجعنا النسخة الحالية كما هي. أغلق اللعبة وSteam قبل المتابعة."], "ارجع للنسخة السابقة");
+    "إن فشل ذلك أرجعنا النسخة الحالية كما هي. أغلق اللعبة قبل المتابعة."], "ارجع للنسخة السابقة");
   if (!ok) return;
   const r = await runJob("/api/rollback-version", g);
   if (r && r.code === "build_differs") {          // the kept version was not tested on the game as it is now
@@ -1028,7 +1028,7 @@ $("updateall").addEventListener("click", async () => {
 $("restoreall").addEventListener("click", async () => {
   const ok = await confirmDanger("إزالة كل التعريبات", [
     "سنزيل كل تعريب ثبّته هذا البرنامج ونُرجع ملفات كل لعبة الأصلية من نسختها الاحتياطية.",
-    "إن كانت لعبة تعمل الآن نتركها ونخبرك، ونكمل مع الباقي. أغلق Steam قبل المتابعة."], "أزل كل التعريبات");
+    "إن كانت لعبة تعمل الآن نتركها ونخبرك، ونكمل مع الباقي."], "أزل كل التعريبات");
   if (!ok) return;
   const r = await runJob("/api/restore-all", null, {});
   if (r && r.results) dialog(r.ok ? "أُزيلت كل التعريبات" : "لم تُزل كل التعريبات", [resultList(r)], [{text: "حسناً", value: true, cls: "primary"}]);

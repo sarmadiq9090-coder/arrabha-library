@@ -1,0 +1,42 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    # The full suite, e2e included: a real `python -m arrabha_library --no-browser` process, the real tasklist
+    # (Steam is not running on the runner, so install + remove go all the way) and msvcrt's instance lock.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      ARRABHA_LIBRARY_EDGE: none        # never open an Edge window on the runner (the tests use --no-browser too)
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: python -m pytest -q tests
+
+  ubuntu:
+    # Everything but the two tests that need Windows' msvcrt.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: >-
+          python -m pytest -q tests --ignore=tests/test_e2e.py
+          --deselect tests/test_batch3.py::Background::test_launcher_background_flag
