@@ -238,6 +238,10 @@ function menuItems(m) { return [...m.querySelectorAll('[role^="menuitem"]:not([h
 function openMenu(btn, m, focusLast) {
   closeMenus(m);
   m.hidden = false;
+  m.style.removeProperty("max-height");                    // never past the window: a long menu scrolls inside
+  const r = m.getBoundingClientRect(), up = !!m.closest(".menuwrap.up");
+  const room = Math.floor(up ? r.bottom - 8 : innerHeight - r.top - 36);
+  if (r.height > room) m.style.setProperty("max-height", Math.max(160, room) + "px");
   btn.setAttribute("aria-expanded", "true");
   menuOpener = btn;
   const items = menuItems(m);
