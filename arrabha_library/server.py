@@ -233,7 +233,7 @@ def _from_journal(j: dict) -> dict:
 RATEABLE = ("installed", "disabled", "playing_english", "reverted", "game_updated")
 
 
-def _card(g: dict, rated: dict | None = None) -> dict:
+def _card(g: dict, rated: dict | None = None, sg: dict | None = None) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
@@ -262,7 +262,7 @@ def _card(g: dict, rated: dict | None = None) -> dict:
                 out["can_suggest"] = True
         else:                                           # an older translation: the suggestion as free text
             out["can_suggest_free"] = True
-    n = suggest.count_for(g["id"])
+    n = (suggest.counts() if sg is None else sg).get(g["id"], 0)
     if n:
         out["suggestions_n"] = n                        # «اقتراحاتي» for this game (this PC only)
     return out
@@ -281,6 +281,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
         STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]
     rated = ratings.rated()
+    sg = suggest.counts()                               # «اقتراحاتي»: one read, not one per game
     bad = installer.corrupt_journals()
     j = jobs.busy()
     return {"version": VERSION, "query": q,
@@ -297,7 +298,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "job": j.view() if j else None,
             "auto_failed": [dict(x, id=gid, name_ar=next((g["name_ar"] for g in cat["games"] if g["id"] == gid), gid))
                             for gid, x in sorted(autoupdate.failures(cat["games"]).items())],
-            "games": [_card(g, rated) for g in games]}
+            "games": [_card(g, rated, sg) for g in games]}
 
 
 def app_news() -> list[dict]:

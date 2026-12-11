@@ -23,6 +23,8 @@ function isoText(text) {                  // a sentence of ours that names token
   String(text || "").split(SG_TOKEN).forEach((part, i) => { if (part) s.append(i % 2 ? el("bdi", {dir: "ltr", text: part}) : document.createTextNode(part)); });
   return s;
 }
+/* a long window on a small screen opens at its title, not scrolled down to the focused button */
+function topOfDialog() { $("dlg").scrollTop = 0; $("dlg-body").scrollTop = 0; }
 const SUGGEST_PUBLIC = "اقتراحك نص عام: يُنشر كما كتبته ويقرؤه صانع التعريب وغيره. لا تكتب فيه اسمك أو أي شيء عنك.";
 
 /* the editor: the current Arabic (or, free text, a box for the line as he sees it), his text, the reason, the live check */
@@ -155,6 +157,7 @@ async function suggestEditDialog(g, st) {
     {focus: "none"});
   $("dlg").classList.add("wide");
   ready(null);
+  requestAnimationFrame(topOfDialog);
   if (!free && !st.line) showSearch(true);
   else {
     if (!free) showPicked();
@@ -178,18 +181,19 @@ async function suggestPreview(g, c) {
     c.stripped ? el("p", {class: "small soft", text: "حذفنا من اقتراحك رموزاً خفية لا تظهر على الشاشة (مثل علامات اتجاه النص)."}) : null,
     el("h3", {text: "ما يُرسل بالضبط"}), dl,
     el("p", {class: "small soft", text: free
-      ? "لا يُرسل شيء آخر: لا اسمك ولا مسارات حاسوبك. «افتح بلاغاً على GitHub» يحتاج حساب GitHub، و«انسخ النص» تلصقه حيث تراسلنا."
+      ? "لا يُرسل شيء آخر عن جهازك. «افتح بلاغاً على GitHub» يحتاج حساب GitHub، والبلاغ هناك عام يظهر باسم حسابك. «انسخ النص» تلصقه حيث تراسلنا."
       : "لا يُرسل شيء آخر: لا اسمك ولا مسارات حاسوبك ولا نص السطر الحالي. تفتح صفحة في المتصفح وفيها اقتراحك، فتضغط «أرسل»."}),
     el("p", {class: "small soft", text: SUGGEST_PUBLIC}),
     offline ? el("div", {class: "note w"}, el("p", {text: "يبدو أن الإنترنت مقطوع الآن. احفظه، وتجده في «اقتراحاتي» لترسله حين يعود."})) : null,
     el("p", {class: "small soft", text: "بقي لك اليوم " + c.left_today + " من 10 اقتراحات."})];
   const later = {text: "احفظه لأرسله لاحقاً", value: "later", cls: offline ? "primary" : "plain"};
   const buttons = free
-    ? [{text: "رجوع وتعديل", value: "back"}, later, {text: "افتح بلاغاً على GitHub", value: "github"},
-       {text: "انسخ النص", value: "copy", cls: offline ? "plain" : "primary"}]
+    ? [{text: "رجوع وتعديل", value: "back"}, later, c.github_ok ? {text: "افتح بلاغاً على GitHub", value: "github"} : null,
+       {text: "انسخ النص", value: "copy", cls: offline ? "plain" : "primary"}].filter(Boolean)
     : [{text: "رجوع وتعديل", value: "back"}, later, {text: "تابع إلى صفحة الإرسال", value: "go", cls: offline ? "plain" : "primary"}];
   const p = dialog("راجع اقتراحك قبل الإرسال", body.filter(Boolean), buttons, {focus: "primary"});
   $("dlg").classList.add("wide");
+  topOfDialog();
   return p;
 }
 
@@ -242,9 +246,9 @@ async function mySuggestions(gid) {
       const [k, t] = SG_FATE[x.fate] || SG_FATE.opened;
       const acts = el("div", {class: "acts"});
       const game = S && S.games.find((y) => y.id === x.id);
-      if (game && (x.fate === "queued" || x.fate === "opened")) {
-        acts.append(el("button", {type: "button", class: x.fate === "queued" ? "tonal" : "plain", "data-n": String(x.n),
-          text: x.fate === "queued" ? "أرسل الآن" : "افتح صفحة الإرسال مرة أخرى", onclick: async () => {
+      if (game && (x.state === "queued" || x.fate === "opened")) {     // kept for later: «أرسل الآن» whatever its fate
+        acts.append(el("button", {type: "button", class: x.state === "queued" ? "tonal" : "plain", "data-n": String(x.n),
+          text: x.state === "queued" ? "أرسل الآن" : "افتح صفحة الإرسال مرة أخرى", onclick: async () => {
             const a = await api("/api/suggestion_send", {id: x.id, n: x.n});
             if (!a.ok) { okOrToast(a); return; }
             toast("فتحنا صفحة الإرسال في المتصفح. اضغط فيها «أرسل».");

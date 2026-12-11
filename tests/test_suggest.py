@@ -13,7 +13,7 @@ from fixtures import LibCase
 ROOT = Path(__file__).resolve().parent.parent
 TAGGED = "لديك {0} رسائل جديدة من <b>القطة</b>"
 LINES = [["0123456789ab", "اضغط الزر الأحمر"], ["0123456789ac", TAGGED], ["0123456789ad", "اجمع 3 عملات لتفتح الباب"],
-         ["0123456789ae", "ا" * 320], ["0123456789af", "انتهت اللعبه"]]
+         ["0123456789ae", "ا" * 320], ["0123456789af", "انتهت اللعبه"], ["0123456789b1", "الابواب مغلقه"]]
 INDEX = {"kind": "arrabha-lines", "format": 1, "fields": ["id", "ar"], "lines": LINES}
 
 
@@ -160,10 +160,15 @@ class SuggestFlow(LibCase):
         self.assertEqual(suggest.find(n)["state"], "opened")
         server.api_post("/api/suggestion_forget", {"n": n})
         self.assertEqual(len(suggest.load()), suggest.DAY_CAP - 1)
+        with self.assertRaises(LibraryError) as c:                       # deleting one never gives a send back
+            self.send("0123456789ab", "اضغط الزر الأحمر الكبير")
+        self.assertEqual(c.exception.code, "suggest_cap")
+        self.assertEqual(server.api_post("/api/suggestions", {})["left_today"], 0)
 
     def test_fate_after_an_update_from_the_installed_index(self):
         installer.install(self.game())
         self.send("0123456789af", "انتهت اللعبة")                       # applied in the next version
+        self.send("0123456789b1", "الأبواب مغلقة")                       # a hamza fix on a line left as it was
         self.send("0123456789ab", "اضغط على الزر الأحمر")               # the line changed otherwise
         self.send("0123456789ad", "اجمع 3 قطع لتفتح الباب")             # untouched
         self.send("0123456789ac", "لديك {0} رسالة من <b>القطة</b>")     # gone
@@ -171,7 +176,7 @@ class SuggestFlow(LibCase):
         self.assertEqual({x["fate"] for x in mine["items"]}, {"opened"})   # same version: only «فُتحت صفحة الإرسال»
         from fixtures import APPID, V1
         new = [["0123456789af", "انتهت اللعبة"], ["0123456789ab", "اضغط الزر الأحمر الآن"],
-               ["0123456789ad", "اجمع 3 عملات لتفتح الباب"]]
+               ["0123456789ad", "اجمع 3 عملات لتفتح الباب"], ["0123456789b1", "الابواب مغلقه"]]
         files = dict(V1, **{linereports.INDEX_NAME: json.dumps(dict(INDEX, lines=new), ensure_ascii=False).encode()})
         self.games = [dict(self.entry("fake-game", APPID, "100", "pkg-sg2.zip", files), version="1.1")]
         self.write_catalog({"line_suggestions": 1})
@@ -181,7 +186,8 @@ class SuggestFlow(LibCase):
         mine = server.api_post("/api/suggestions", {"id": "fake-game"})
         fates = {x["l"]: (x["fate"], x["version"]) for x in mine["items"]}
         self.assertEqual(fates, {"0123456789af": ("applied", "1.1"), "0123456789ab": ("changed", "1.1"),
-                                 "0123456789ad": ("unchanged", "1.1"), "0123456789ac": ("gone", "1.1")})
+                                 "0123456789ad": ("unchanged", "1.1"), "0123456789ac": ("gone", "1.1"),
+                                 "0123456789b1": ("unchanged", "1.1")})
         self.assertEqual(server.api_post("/api/suggestions", {"id": "other"})["items"], [])
 
     def test_free_text_for_a_translation_without_index(self):
@@ -208,6 +214,15 @@ class SuggestFlow(LibCase):
             with self.assertRaises(LibraryError):
                 server.api_post("/api/suggest", {"id": "fake-game", "current": "لديك {0} رسائل", "text": "لديك رسالة"})
         self.assertEqual([x["state"] for x in suggest.listing()["items"]], ["copied", "opened"])
+        long_seen, long_fix = "ب" * 390, "ت" * 300                      # too long for a GitHub address: copy only
+        c = server.api_post("/api/suggest_check", {"id": "fake-game", "current": long_seen, "text": long_fix})
+        self.assertEqual((c["problems"], c["github_ok"]), ([], False))
+        with mock.patch.object(server, "open_external", side_effect=AssertionError("opened")):
+            with self.assertRaises(LibraryError) as e:
+                server.api_post("/api/suggest", {"id": "fake-game", "current": long_seen, "text": long_fix, "via": "github"})
+            self.assertEqual(e.exception.code, "suggest_long")
+            self.assertIn("ت" * 300, server.api_post("/api/suggest", {"id": "fake-game", "current": long_seen,
+                                                                       "text": long_fix, "via": "copy"})["text"])
 
     def test_empty_report_body_unchanged(self):
         g = self.game()

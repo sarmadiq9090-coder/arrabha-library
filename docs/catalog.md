@@ -82,7 +82,9 @@ The suggestion travels on the line-report channel and never changes what an olde
    The whole address is at most 2000 characters. An old page ignores the fragment and sends the plain report.
 2. **Page → form.** The game-name cell stays byte-identical (`@line|<id>|<version>|<line id>|<reason>`, so an old
    sync still counts the report); the note cell (`entry.731059280`, empty today for `@line` rows) carries
-   `@sg|1|<line id>|<base>|<why or empty>|<text>`. The page must show the text before sending and re-check it (below).
+   `@sg|1|<line id>|<base>|<why or empty>|<text>`, where `<text>` is everything after the fifth `|` (it may
+   itself hold `|`, e.g. in `\|`). The page must show the text before sending and re-check it (below); the sync keeps
+   a suggestion only when the note's line id equals the cell's and the cell itself is a valid report.
 3. **Sync → public data.** A separate file, `data/line-suggestions.json`, never `line-reports.json` (an old Arrabha
    rejects that file whole above 2 MiB): `{"format": 1, "updated": "YYYY-MM-DD", "games": {<id>: {<version>: {<line
    id>: [{"ar": <text>, "base": <8 hex>, "why": <code or "">, "count": <n>}]}}}}`, the same damping as the reports

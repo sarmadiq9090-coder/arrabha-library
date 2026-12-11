@@ -71,6 +71,7 @@ _LOCK = threading.Lock()
 CHANNEL_OFF_AR = "اقتراح التصحيح غير متاح لهذا التعريب الآن."
 NOT_INSTALLED_AR = "ثبّت التعريب أولاً، ثم اقترح التصحيح."
 LONG_LINE_AR = "هذا السطر أطول من أن يُقترح تصحيحه من هنا. بلّغ عنه بدلاً من ذلك، وصانع التعريب يراجعه."
+TOO_LONG_FOR_GITHUB_AR = "السطر واقتراحك أطول مما تحمله صفحة GitHub. اختر «انسخ النص» والصقه حيث تراسلنا."
 DAY_CAP_AR = f"أرسلت {DAY_CAP} اقتراحات اليوم، وهذا أقصى ما نرسله في يوم. أكمل غداً، وشكراً لمساعدتك."
 
 
@@ -173,33 +174,42 @@ def path():
     return home() / "suggestions.json"
 
 
-def load() -> list[dict]:
+def _read() -> dict:
     try:
         d = json.loads(path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
-    items = d.get("items") if isinstance(d, dict) else None
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def load() -> list[dict]:
+    items = _read().get("items")
     return [x for x in items if isinstance(x, dict) and isinstance(x.get("n"), int)][-KEEP:] \
         if isinstance(items, list) else []
 
 
-def _save(items: list[dict]) -> None:
-    write_json(path(), {"items": items[-KEEP:]})
+def _sent_today() -> int:
+    """Today's count, kept apart from the list: deleting an item from «اقتراحاتي» never gives a send back."""
+    day = _read().get("day")
+    return day[1] if isinstance(day, list) and len(day) == 2 and day[0] == today() and isinstance(day[1], int) else 0
+
+
+def _save(items: list[dict], sent: int | None = None) -> None:
+    write_json(path(), {"items": items[-KEEP:], "day": [today(), _sent_today() if sent is None else sent]})
 
 
 def today() -> str:
     return time.strftime("%Y-%m-%d")
 
 
-def left_today(items: list[dict] | None = None) -> int:
-    items = load() if items is None else items
-    return max(0, DAY_CAP - sum(1 for x in items if str(x.get("t", ""))[:10] == today()))
+def left_today() -> int:
+    return max(0, DAY_CAP - _sent_today())
 
 
 def record(item: dict) -> dict:
     with _LOCK:
         items = load()
-        if left_today(items) <= 0:
+        if left_today() <= 0:
             raise LibraryError(DAY_CAP_AR, "suggest_cap")
         for x in items:
             if x.get("id") == item["id"] and x.get("l") == item["l"] and x.get("s") == item["s"] \
@@ -207,7 +217,7 @@ def record(item: dict) -> dict:
                 raise LibraryError("أرسلت هذا الاقتراح نفسه لهذا السطر من قبل. تجده في «اقتراحاتي».", "suggest_dup")
         item = dict(item, n=max([x["n"] for x in items] + [0]) + 1, t=time.strftime("%Y-%m-%d %H:%M"))
         items.append(item)
-        _save(items)
+        _save(items, _sent_today() + 1)
     return item
 
 
@@ -257,12 +267,15 @@ def fate(item: dict) -> dict:
         return out
     ars = [r[1] for r in rows if r[0] == item.get("l")]
     out["version"] = ver
+    sug = str(item.get("s") or "")
     if not ars:
         out["fate"] = "gone"
-    elif any(fold(a) == fold(str(item.get("s") or "")) for a in ars):
+    elif sug in ars:
         out["fate"] = "applied"
-    elif any(a == item.get("ar0") for a in ars):
+    elif item.get("ar0") in ars:                # before the folded test: a hamza / ة fix on an untouched line
         out["fate"] = "unchanged"
+    elif any(fold(a) == fold(sug) for a in ars):
+        out["fate"] = "applied"
     else:
         out["fate"] = "changed"
     return out
@@ -277,11 +290,16 @@ def listing(gid: str = "", names: dict | None = None) -> dict:
             continue
         shown.append({k: x.get(k) for k in ("n", "kind", "id", "v", "l", "ar0", "s", "w", "t", "state")}
                      | fate(x) | {"name_ar": names.get(x.get("id"), x.get("id")), "why_ar": WHY_AR.get(x.get("w") or "", "")})
-    return {"ok": True, "items": shown, "left_today": left_today(items), "day_cap": DAY_CAP}
+    return {"ok": True, "items": shown, "left_today": left_today(), "day_cap": DAY_CAP}
 
 
-def count_for(gid: str) -> int:
-    return sum(1 for x in load() if x.get("id") == gid)
+def counts() -> dict[str, int]:
+    """{game id: how many suggestions «اقتراحاتي» holds}: one read for the whole list."""
+    out: dict[str, int] = {}
+    for x in load():
+        gid = str(x.get("id") or "")
+        out[gid] = out.get(gid, 0) + 1
+    return out
 
 
 # ---------------------------------------------------------------- the check and the send (server: /api/suggest_*)
@@ -337,12 +355,13 @@ def check(game: dict, body: dict, enabled: bool) -> dict:
     probs = (["اكتب السطر كما تراه في اللعبة أولاً."] if not current.strip() else
              [f"اكتب السطر كما تراه في أقل من {MAX_FREE_CURRENT} حرف."] if len(current) > MAX_FREE_CURRENT else []) \
         + (problems(current, text) if current.strip() else [])
+    github_ok = not probs and len(free_url(game, j, current, text, why)) <= MAX_URL   # else: copy only
     sends = [["اللعبة", game.get("name_en") or gid], ["نسخة التعريب", str(j.get("version") or "")],
              ["رقم نسخة اللعبة (build)", str(j.get("build_id") or game.get("build_id") or "")],
              ["السطر كما تراه", current], ["تصحيحك", text], ["سبب الاقتراح", WHY_AR.get(why, "لم تختر")]]
     return {"ok": True, "kind": "free", "current": current, "clean": text, "stripped": stripped, "problems": probs,
             "sends": sends, "left_today": left_today(), "version": str(j.get("version") or ""), "why": why,
-            "journal": j}
+            "github_ok": github_ok, "journal": j}
 
 
 def send(game: dict, body: dict, enabled: bool, open_fn) -> dict:
@@ -361,6 +380,8 @@ def send(game: dict, body: dict, enabled: bool, open_fn) -> dict:
             open_fn(c["url"])
         return {"ok": True, "item": item, "opened": not later}
     via = str(body.get("via") or "copy")
+    if via == "github" and not c["github_ok"]:
+        raise LibraryError(TOO_LONG_FOR_GITHUB_AR, "suggest_long")
     item = record(dict(item, state="queued" if later else "opened" if via == "github" else "copied"))
     if later:
         return {"ok": True, "item": item, "opened": False}
@@ -392,6 +413,8 @@ def resend(game: dict, n: int, open_fn) -> dict:
     else:
         url = free_url(game, installer.load_journal(game["id"]), str(it.get("ar0") or ""), str(it.get("s") or ""),
                        str(it.get("w") or ""))
+        if len(url) > MAX_URL:
+            raise LibraryError(TOO_LONG_FOR_GITHUB_AR, "suggest_long")
     open_fn(url)
     mark(n, "opened")
     return {"ok": True}
