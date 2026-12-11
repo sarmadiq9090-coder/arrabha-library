@@ -251,6 +251,14 @@ class AutoUpdate(LibCase):
         self.assertFalse(r["ok"], r)
         self.assertEqual([x["ok"] for x in r["results"]], [False])
 
+    def test_files_changed_by_someone_else_are_left_alone(self):
+        (self.game_dir / "Data" / "strings.txt").write_bytes(b"changed by hand")
+        g = catalog.load()["games"][0]
+        st = installer.status(g)
+        self.assertTrue(st.get("check_ar") and st.get("update_available"), st)
+        self.assertEqual(autoupdate.due([g]), [], "a manual «حدّث» shows the warning first; the automatic one must not write over it")
+        self.assertEqual(self.run_auto(), {"updated": [], "failed": [], "later": []})
+
 
 
 def appdetails(appid: str, langs_html: str | None, success: bool = True) -> bytes:

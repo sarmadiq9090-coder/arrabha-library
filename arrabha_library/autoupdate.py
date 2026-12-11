@@ -12,7 +12,11 @@ version kept for «ارجع للنسخة السابقة», the old version put b
 One attempt per version: ``auto_tried`` {id: "version|sha256"} is saved BEFORE the attempt, so a failure (or a crash in
 the middle) is never retried for the same version; a newer version (or a republished zip) gets one attempt of its own.
 Only a reason that is about the moment (the game or Steam running, no space, another job) puts it back for later.
-``auto_failed`` {id: {version, message_ar, date}} is shown on the page until the translation is up to date again."""
+``auto_failed`` {id: {version, message_ar, date}} is shown on the page until the translation is up to date again.
+
+Translations whose files someone else changed since the install (the quick check's ``check_ar``) are left alone: a
+manual «حدّث» shows that warning first, so the automatic one never writes over those files; the page shows them as
+needing a look."""
 from __future__ import annotations
 
 import logging
@@ -61,7 +65,8 @@ def due(games: list[dict]) -> list[dict]:
             st = installer.status(g)
         except (OSError, LibraryError):
             continue
-        if st.get("state") == "installed" and st.get("update_available") and not st.get("update_build_differs"):
+        if st.get("state") == "installed" and st.get("update_available") and not st.get("update_build_differs") \
+                and not st.get("check_ar"):                 # our files changed by someone else: the player looks first
             out.append(g)
     return out
 

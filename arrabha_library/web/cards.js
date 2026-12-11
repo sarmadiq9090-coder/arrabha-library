@@ -29,6 +29,7 @@ function stateOf(g) {
     return {tone: "r", icon: "down", label: (STEP_AR[lastJob.step] ? "جارٍ: " + STEP_AR[lastJob.step] : "جارٍ العمل") + pct};
   }
   if (st.state === "installed" && st.update_available && autoFailed(g)) return {tone: "w", icon: "warn", label: "تعذّر التحديث التلقائي"};
+  if (st.state === "installed" && st.update_available && st.check_ar) return {tone: "w", icon: "warn", label: "تغيّرت ملفاته: انظر قبل التحديث"};
   if (st.state === "installed" && st.update_available) return {tone: "w", icon: "down", label: "تحديث للتعريب متاح"};
   if (st.state === "installed" && st.check_ar) return {tone: "w", icon: "warn", label: "تغيّرت ملفات التعريب"};
   if (st.gamepass) return {tone: "i", icon: "idle", label: "نسخة Game Pass: لا يُثبَّت عليها"};
@@ -351,7 +352,9 @@ function detailPanel(g, st) {
   if (af && st.update_available) main.append(el("div", {class: "note w"}, el("strong", {text: "تعذّر التحديث التلقائي إلى النسخة " + af.version}),
     el("p", {text: (af.message_ar || "") + " حدّثه بنفسك من هنا؛ النسخة المثبّتة باقية كما هي."})));
   if (st.message_ar) main.append(el("div", {class: "note " + (["hand_installed", "other_mods"].includes(st.state) || st.gamepass ? "w" : "b")}, el("p", {text: st.message_ar})));
-  if (st.check_ar) main.append(el("div", {class: "note b"}, el("p", {text: st.check_ar})));
+  if (st.check_ar) main.append(el("div", {class: "note b"}, el("p", {text: st.check_ar}),
+    st.update_available && S.settings && S.settings.auto_update
+      ? el("p", {text: "لذلك لم نحدّثه تلقائياً: افحصه أولاً، أو حدّثه بنفسك إن كنت تعرف ما تغيّر."}) : null));
   if (st.gamepass) main.append(el("div", {class: "note w"}, el("p", {text: st.gamepass_why_ar}),
     el("dl", {class: "kv"}, el("dt", {text: "مجلد نسخة Game Pass"}), el("dd", {}, el("bdi", {dir: "ltr", text: st.gamepass_dir})))));
   if (st.state === "unfinished") main.append(el("div", {class: "note b"}, el("p", {text: "عملية سابقة لم تكتمل. أغلق البرنامج وافتحه من جديد ليُرجع اللعبة إلى ما كانت عليه."})));
