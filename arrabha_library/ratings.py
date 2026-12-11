@@ -77,7 +77,7 @@ def load(now: float | None = None) -> dict[str, dict]:
         if mem is not None and 0 <= age < (TTL_S if _MEM["ok"] else FAIL_TTL_S):
             return mem
     try:
-        have = mem is not None or cache_path().is_file()    # a saved copy is never replaced by the frozen fallback
+        have = bool(mem) or cache_path().is_file()          # a saved copy is never replaced by the frozen fallback
         data = net.fetch_data(NAME, CAP, lambda b: clean(json.loads(b.decode("utf-8"))), fallback=not have, timeout=15)
         ok = True
         try:

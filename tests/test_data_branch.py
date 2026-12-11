@@ -101,6 +101,15 @@ class Readers(LibCase):
             self.assertIn("fake-game", ratings.load(now=9000))         # the saved copy stays; the frozen file is not read
         self.assertEqual([c[0] for c in calls], [RAW + "ratings.json"])
 
+    def test_ratings_after_a_total_failure_the_fallback_is_still_tried(self):
+        fetch, _ = answers({})
+        with mock.patch.object(net, "fetch_bytes", fetch):
+            self.assertEqual(ratings.load(now=1000), {})                       # nothing anywhere: hidden
+        fetch, calls = answers({SITE + "ratings.json": json.dumps(SUMMARY).encode()})
+        with mock.patch.object(net, "fetch_bytes", fetch):
+            self.assertIn("fake-game", ratings.load(now=1000 + ratings.FAIL_TTL_S + 1))
+        self.assertEqual([c[0] for c in calls], [RAW + "ratings.json", SITE + "ratings.json"])
+
     def test_popular_published_copy_first_then_saved_copy(self):
         fetch, calls = answers({RAW + "game-requests.json": json.dumps(REQS).encode()})
         with mock.patch.object(net, "fetch_bytes", fetch):
