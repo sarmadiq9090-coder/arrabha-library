@@ -70,6 +70,14 @@ Steam's image hosts (`shared.` / `cdn.` × `akamai` / `fastly` / `cloudflare` `.
 images (GET, image/* only, ≤ 1 MB). Newer Steam apps keep their header under a hashed folder, so when the plain
 `header.jpg` paths fail the app reads `header_image` from `https://store.steampowered.com/api/appdetails?appids=<appid>&filters=basic`
 (JSON only, the image URL must be on a Steam image host).
+The same `appdetails` endpoint (`filters=basic&l=english`, JSON only, ≤ 4 MiB) answers «حالة العربية في كل ألعابي»:
+for Steam games found on this PC that the catalog does not translate, the app reads `supported_languages` (Arabic
+listed = official Arabic; `Arabic<strong>*</strong>` = with full audio; the store does not separate interface text
+from subtitles). One appid per request and nothing else (no account, no cookie), only when that list is opened, one
+request at a time at least 1.5 s apart, at most 60 an hour, a 30-minute pause after HTTP 429/403; answers are kept
+7 days in `steam-lang.json` (the list works offline from them). Off with the setting «اسأل متجر Steam هل في ألعابي
+عربية رسمية» (`lang_lookup`). Epic / GOG games are "unknown". Covers of games outside the catalog
+(`/api/cover/steam-<appid>`) use the same Steam image rules as catalog covers.
 `api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
 is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
 

@@ -57,7 +57,7 @@ roots), `ARRABHA_LIBRARY_HOME` (data folder, default `%LOCALAPPDATA%\ArrabhaLibr
 Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `zipcheck.py` (the zip safety check), `net.py`, `counts.py`, `jobs.py`,
 `covers.py`, `diagnostics.py`, `stores.py` (Epic / GOG / Game Pass), `storage.py`, `selfupdate.py`, `changes.py`
 («ما الجديد في المكتبة»: add the new version on top), `news.py`, `popular.py` («الأكثر طلباً», followed games), `ratings.py` (stars from the site's `data/ratings.json`, «قيّم هذا التعريب»), `linereports.py` («بلّغ عن سطر خاطئ»: searches the installed translation's own `arrabha-lines.json`, opens the site's `games/report-line/` with ids and a reason code only),
-`transfer.py` («انقل تعريباتي»), `patch.py` (smaller updates), `health.py` (the self-check at start), `server.py`, `launcher.py`
+`transfer.py` («انقل تعريباتي»), `patch.py` (smaller updates), `autoupdate.py` («حدّث تعريباتي وحدك», opt-in), `mygames.py` + `langs.py` («حالة العربية في كل ألعابي»: every game on this PC; Steam store `supported_languages` by appid, cached 7 days, opt-out `lang_lookup`), `health.py` (the self-check at start), `server.py`, `launcher.py`
 (also `arrabha://game/<id>`),
 `web/` (`core.js`, `screens.js`, `cards.js`, `app.js`, loaded in that order)), `tests/`, `tools/`, `docs/` (catalog format,
 translators, distribution, screenshots in `docs/shots/`).

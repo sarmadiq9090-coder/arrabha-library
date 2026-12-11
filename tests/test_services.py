@@ -10,9 +10,9 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from arrabha_library import autoupdate, catalog, installer, jobs, news, popular, server, settings
+from arrabha_library import autoupdate, catalog, installer, jobs, langs, news, popular, server, settings
 from arrabha_library.common import LibraryError
-from fixtures import APPID, NOT_RUNNING, V1, V2, LibCase
+from fixtures import APPID, APPID2, NOT_RUNNING, V1, V2, LibCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import check_catalog  # noqa: E402
@@ -201,3 +201,98 @@ class AutoUpdate(LibCase):
         self.assertEqual(j.result["updated"], ["fake-game"])
         self.assertEqual([x["kind"] for x in news.pending()], ["auto_updated"])
         self.assertFalse(server.auto_update_tick())                             # nothing due any more
+
+
+def appdetails(appid: str, langs_html: str | None, success: bool = True) -> bytes:
+    data = {"type": "game", "name": "x", "header_image": "https://shared.akamai.steamstatic.com/h.jpg"}
+    if langs_html is not None:
+        data["supported_languages"] = langs_html
+    return json.dumps({appid: {"success": success, "data": data} if success else {"success": False}}).encode()
+
+
+class ArabicStatus(LibCase):
+    def setUp(self):
+        super().setUp()
+        server.STATE.__init__()
+        self.make_game(APPID2, "OtherGame", "7")
+        self.make_game("999000333", "ThirdGame", "7")
+        self.make_game("228980", "Steamworks Shared", "1")                       # a redistributable, not a game
+        (self.root / "epic").mkdir()
+        epic_dir = self.root / "epicgames" / "EpicOne"
+        epic_dir.mkdir(parents=True)
+        (self.root / "epic" / "a.item").write_text(json.dumps({"AppName": "Epic.One", "DisplayName": "Epic One",
+                                                               "InstallLocation": str(epic_dir)}), encoding="utf-8")
+
+    def status(self):
+        return server.api_post("/api/arabic-status", {})
+
+    def test_known_now_then_filled_in_from_the_store(self):
+        r = self.status()
+        by = {g["key"]: g for g in r["games"]}
+        self.assertEqual(set(by), {f"steam-{APPID}", f"steam-{APPID2}", "steam-999000333",
+                                   next(k for k in by if k.startswith("epic-epic-one-"))})
+        self.assertEqual((by[f"steam-{APPID}"]["arabic"], by[f"steam-{APPID}"]["id"]), ("ours", "fake-game"))
+        self.assertEqual(by[f"steam-{APPID2}"]["arabic"], "unknown")
+        self.assertEqual(r["pending"], 2)                                         # the two Steam games not in the catalog
+        self.assertNotIn("dir", by[f"steam-{APPID2}"])                            # no folder ever reaches the page
+        answers = {APPID2: appdetails(APPID2, "English<strong>*</strong>, Arabic<strong>*</strong><br><strong>*</strong>"
+                                      "languages with full audio support"),
+                   "999000333": appdetails("999000333", "English, French<br>")}
+        sleeps = []
+        with mock.patch.object(langs, "fetch", side_effect=lambda a: answers[a]):
+            while langs.work(sleep=sleeps.append):
+                pass
+        self.assertTrue(sleeps and all(s <= langs.MIN_GAP_S for s in sleeps))    # paced
+        r = self.status()
+        by = {g["key"]: g for g in r["games"]}
+        self.assertEqual((by[f"steam-{APPID2}"]["arabic"], by[f"steam-{APPID2}"]["audio"]), ("official", True))
+        self.assertEqual(by["steam-999000333"]["arabic"], "none")                  # «اطلب تعريبها»
+        self.assertEqual(r["pending"], 0)
+        self.assertEqual(r["games"][0]["key"], "steam-999000333")                 # no Arabic first
+        self.assertEqual(r["counts"], {"none": 1, "unknown": 1, "official": 1, "ours": 1})
+
+    def test_parse_forms(self):
+        self.assertEqual(langs.parse(appdetails("1", "Arabic, English"), "1"), "text")
+        self.assertEqual(langs.parse(appdetails("1", "English<strong>*</strong>, Arabic<br>"), "1"), "text")
+        self.assertEqual(langs.parse(appdetails("1", "English, Arabic<strong>*</strong>"), "1"), "audio")
+        self.assertEqual(langs.parse(appdetails("1", "English, Arabicish"), "1"), "none")
+        self.assertEqual(langs.parse(appdetails("1", None), "1"), "none")
+        self.assertEqual(langs.parse(appdetails("1", None, success=False), "1"), "na")
+        with self.assertRaises(ValueError):
+            langs.parse(b'{"2": {}}', "1")
+
+    def test_off_means_no_lookup_but_the_cache_still_answers(self):
+        langs._save(APPID2, "text", time.time())
+        server.api_post("/api/settings", {"lang_lookup": False})
+        r = self.status()
+        self.assertEqual((r["lookup"], r["pending"]), (False, 0))
+        self.assertEqual(next(g for g in r["games"] if g["key"] == f"steam-{APPID2}")["arabic"], "official")
+        self.assertEqual(langs.pending(), 0)
+
+    def test_stale_answers_are_asked_again_and_429_pauses(self):
+        langs._save(APPID2, "none", time.time() - langs.TTL_S - 5)
+        self.assertEqual(self.status()["pending"], 2)
+        err = LibraryError("x", "http", "429")
+        with mock.patch.object(langs, "fetch", side_effect=err) as f:
+            self.assertFalse(langs.work(sleep=lambda s: None))
+            self.assertEqual(f.call_count, 1)
+            self.assertEqual(langs.pending(), 0)                                   # the queue is dropped
+            self.status()
+            self.assertFalse(langs.work(sleep=lambda s: None))                    # still paused: nothing sent
+            self.assertEqual(f.call_count, 1)
+
+    def test_offline_answer_is_not_cached(self):
+        self.status()
+        with mock.patch.object(langs, "fetch", side_effect=LibraryError("x", "network")):
+            while langs.work(sleep=lambda s: None):
+                pass
+        self.assertEqual(langs.known([APPID2, "999000333"]), {})
+        self.assertEqual(self.status()["pending"], 2)
+
+    def test_hourly_cap(self):
+        with mock.patch.object(langs, "MAX_PER_HOUR", 1), \
+                mock.patch.object(langs, "fetch", side_effect=lambda a: appdetails(a, "English")):
+            self.status()
+            while langs.work(sleep=lambda s: None):
+                pass
+        self.assertEqual(len(langs.known([APPID2, "999000333"])), 1)

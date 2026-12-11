@@ -29,6 +29,7 @@ from . import (
     installer,
     jobs,
     linereports,
+    mygames,
     news,
     popular,
     ratings,
@@ -663,6 +664,8 @@ def api_post(path: str, body: dict) -> dict:
             return {"ok": True, **popular.follow_upcoming(_upcoming_item(str(body.get("upcoming", ""))),
                                                           body.get("on") is True)}
         return {"ok": True, "followed": popular.follow(str(body.get("name", "")), body.get("on") is True)}
+    if path == "/api/arabic-status":                    # «حالة العربية في كل ألعابي»: known now, the rest fills in
+        return mygames.arabic_status(STATE.catalog()["games"])
     if path == "/api/upcoming":                         # «قريباً»: announced, nothing to download yet
         return {"ok": True, "upcoming": upcoming_view()}
     if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification

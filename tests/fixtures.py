@@ -67,9 +67,14 @@ class LibCase(unittest.TestCase):
                         mock.patch("arrabha_library.news.notify", side_effect=AssertionError("real notification")),
                         mock.patch("arrabha_library.net._sleep", lambda s: None),
                         mock.patch("arrabha_library.server.WARM_COVERS", False),       # no picture fetch in the background
-                        mock.patch("arrabha_library.server.WARM_RATINGS", False)]      # no ratings fetch in the background
+                        mock.patch("arrabha_library.server.WARM_RATINGS", False),      # no ratings fetch in the background
+                        mock.patch("arrabha_library.langs.START_WORKER", False),       # no store lookups in the background
+                        mock.patch("arrabha_library.langs.fetch", side_effect=AssertionError("real store lookup")),
+                        mock.patch("arrabha_library.mygames.TTL_S", 0.0)]              # every scan reads this test's folders
         for p in self.patches:
             p.start()
+        from arrabha_library import langs
+        langs.reset()
         self.tasks = NOT_RUNNING
         self.tl = mock.patch("arrabha_library.steam.tasklist", side_effect=lambda: self.tasks)
         self.tl.start()

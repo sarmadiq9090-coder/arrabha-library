@@ -217,6 +217,9 @@ async function settingsDialog() {
   const au = el("input", {type: "checkbox", id: "set-autoupdate"});
   au.checked = !!st.auto_update;
   au.addEventListener("change", async () => { const r = await saveSetting({auto_update: au.checked}); if (!r.settings) au.checked = !au.checked; });
+  const ll = el("input", {type: "checkbox", id: "set-langlookup"});
+  ll.checked = st.lang_lookup !== false;
+  ll.addEventListener("change", async () => { const r = await saveSetting({lang_lookup: ll.checked}); if (!r.settings) ll.checked = !ll.checked; });
   const re = el("input", {type: "checkbox", id: "set-reapply"});
   re.checked = !!st.auto_reapply;
   re.addEventListener("change", async () => { const r = await saveSetting({auto_reapply: re.checked}); if (!r.settings) re.checked = !re.checked; });
@@ -231,7 +234,10 @@ async function settingsDialog() {
       el("p", {class: "small soft", text: "مع الفحص اليومي فقط، وحين يكون التعريب مجرَّباً على نسخة لعبتك واللعبة مغلقة. نخبرك بتنبيه بعدها."})),
     el("fieldset", {class: "radios"}, el("legend", {text: "تحديث التعريبات"}),
       el("label", {for: "set-autoupdate"}, au, el("span", {text: "حدّث تعريباتي وحدك"})),
-      el("p", {class: "small soft", text: "حين يصدر تحديث لتعريب مثبّت نثبّته بلا ضغطة: مع الفحص اليومي وحين يكون البرنامج مفتوحاً بلا عمل، وفقط إن كان مجرَّباً على نسخة لعبتك واللعبة مغلقة. محاولة واحدة لكل نسخة، ونخبرك بتنبيه، وتبقى «ارجع للنسخة السابقة» متاحة."}))],
+      el("p", {class: "small soft", text: "حين يصدر تحديث لتعريب مثبّت نثبّته بلا ضغطة: مع الفحص اليومي وحين يكون البرنامج مفتوحاً بلا عمل، وفقط إن كان مجرَّباً على نسخة لعبتك واللعبة مغلقة. محاولة واحدة لكل نسخة، ونخبرك بتنبيه، وتبقى «ارجع للنسخة السابقة» متاحة."})),
+    el("fieldset", {class: "radios"}, el("legend", {text: "حالة العربية في ألعابي"}),
+      el("label", {for: "set-langlookup"}, ll, el("span", {text: "اسأل متجر Steam هل في ألعابي عربية رسمية"})),
+      el("p", {class: "small soft", text: "نرسل إلى متجر Steam رقم اللعبة فقط، لألعاب Steam التي على حاسوبك وليس لها تعريب عندنا، ونحفظ الجواب أسبوعاً. لا حساب ولا أي معلومة أخرى."}))],
     [{text: "تمّ", value: true, cls: "primary"}], {focus: "first"});
 }
 $("settings").addEventListener("click", settingsDialog);
