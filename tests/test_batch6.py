@@ -29,7 +29,8 @@ class Popular(LibCase):
             d = popular.load(now=1000)
             popular.load(now=1500)                      # cached for an hour
         self.assertEqual(fb.call_count, 1)
-        self.assertEqual(fb.call_args[0][0], "https://fastkiwi.app/data/game-requests.json")
+        self.assertEqual(fb.call_args[0][0], "https://raw.githubusercontent.com/sarmadiq9090-coder/"
+                                             "sarmadiq9090-coder.github.io/game-data/data/game-requests.json")
         self.assertEqual([(x["name"], x["count"]) for x in d["requests"]], [("Fake Game", 9), ("Hollow Knight", 3)])
         m = popular.with_catalog(d, [self.game()])
         self.assertEqual([x["game"] for x in m["requests"]], ["fake-game", ""])

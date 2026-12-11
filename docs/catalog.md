@@ -110,6 +110,10 @@ and `الصواب:` (his correction), the same rules applied against the typed l
 
 Exact host names, https only, port 443, no `user@`: `github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com`, `fastkiwi.app`. Every redirect hop is checked again.
+The site's game data (`ratings.json`, `game-requests.json`; 1.3.1) is read from exactly
+`https://raw.githubusercontent.com/sarmadiq9090-coder/sarmadiq9090-coder.github.io/game-data/data/<name>.json` (the
+branch the site's sync publishes to; no other path of that host, never for a download), and from
+`https://fastkiwi.app/data/<name>.json` (frozen) only when that fails and no copy is saved yet.
 Steam's image hosts (`shared.` / `cdn.` × `akamai` / `fastly` / `cloudflare` `.steamstatic.com`) are used only for card
 images (GET, image/* only, ≤ 1 MB). Newer Steam apps keep their header under a hashed folder, so when the plain
 `header.jpg` paths fail the app reads `header_image` from `https://store.steampowered.com/api/appdetails?appids=<appid>&filters=basic`

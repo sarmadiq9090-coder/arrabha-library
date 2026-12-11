@@ -160,7 +160,8 @@ class Ratings(LibCase):
             self.assertIn("fake-game", ratings.load(now=1000))
             ratings.load(now=1500)
             self.assertEqual(fb.call_count, 1)
-            self.assertEqual(fb.call_args[0][0], "https://fastkiwi.app/data/ratings.json")
+            self.assertEqual(fb.call_args[0][0], "https://raw.githubusercontent.com/sarmadiq9090-coder/"
+                                                 "sarmadiq9090-coder.github.io/game-data/data/ratings.json")
         ratings._MEM.update(t=0.0, ok=False, data=None)
         with mock.patch.object(ratings.net, "fetch_bytes", side_effect=LibraryError("x", "network")):
             self.assertIn("fake-game", ratings.load(now=9000))       # the disk copy

@@ -1,5 +1,6 @@
-"""«الأكثر طلباً»: the public list of requested games from the site (https://fastkiwi.app/data/game-requests.json, rebuilt
-from the requests form every 6 hours), read only. «أريدها أيضاً» opens the site's request page with the name filled in;
+"""«الأكثر طلباً»: the public list of requested games from the site (game-requests.json, rebuilt from the requests form
+every 6 hours and published on the site repository's game-data branch; net.fetch_data: that copy first, the frozen one on
+https://fastkiwi.app/data/game-requests.json only while there is no saved copy), read only. «أريدها أيضاً» opens the site's request page with the name filled in;
 the app itself never sends anything."""
 from __future__ import annotations
 
@@ -15,7 +16,8 @@ from . import catalog, net, settings
 from .common import LibraryError, fold, home, write_json
 
 log = logging.getLogger("arrabha_library")
-URL = "https://fastkiwi.app/data/game-requests.json"
+NAME = "game-requests.json"
+URL = net.DATA_RAW + NAME                      # first; net.DATA_SITE + NAME (frozen) is the fallback
 CAP = 512 << 10
 TTL_S = 3600
 MAX_ITEMS = 50
@@ -80,7 +82,8 @@ def load(refresh: bool = False, now: float | None = None) -> dict:
     if not refresh and _MEM["data"] is not None and now - _MEM["t"] < TTL_S:
         return _MEM["data"]
     try:
-        data = clean(json.loads(net.fetch_bytes(URL, CAP, accept="application/json", timeout=15).decode("utf-8")))
+        have = _MEM["data"] is not None or cache_path().is_file()   # a saved copy is never replaced by the frozen fallback
+        data = net.fetch_data(NAME, CAP, lambda b: clean(json.loads(b.decode("utf-8"))), fallback=not have, timeout=15)
         try:
             write_json(cache_path(), data)
         except OSError:
