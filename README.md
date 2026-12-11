@@ -63,3 +63,7 @@ Layout: `arrabha_library/` (`catalog.py`, `steam.py`, `installer.py`, `zipcheck.
 translators, distribution, screenshots in `docs/shots/`).
 
 Fonts: Lalezar and Mada, SIL Open Font License 1.1 (`arrabha_library/web/fonts/OFL-*.txt`).
+
+Icon: `arrabha_library/web/app.ico` (16-256 px) is the project's own drawing, made by `tools/make_icon.py`
+(a development tool that needs Pillow; the app does not): a shelf of game cases on a teal-blue tile, in the family
+of Arrabha's icon, no letters.
