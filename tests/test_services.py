@@ -7,10 +7,23 @@ import io
 import json
 import sys
 import time
+import unittest
 from pathlib import Path
 from unittest import mock
 
-from arrabha_library import autoupdate, catalog, installer, jobs, langs, news, popular, server, settings
+from arrabha_library import (
+    autoupdate,
+    catalog,
+    covers,
+    exeicon,
+    installer,
+    jobs,
+    langs,
+    news,
+    popular,
+    server,
+    settings,
+)
 from arrabha_library.common import LibraryError
 from fixtures import APPID, APPID2, NOT_RUNNING, V1, V2, LibCase
 
@@ -296,3 +309,103 @@ class ArabicStatus(LibCase):
             while langs.work(sleep=lambda s: None):
                 pass
         self.assertEqual(len(langs.known([APPID2, "999000333"])), 1)
+
+
+def png_pixels(png: bytes) -> tuple[int, int, bytes]:
+    """(w, h, RGBA) of a PNG written by exeicon._png (filter 0 rows)."""
+    import struct
+    import zlib
+    assert png[:8] == exeicon.PNG_MAGIC
+    w, h = struct.unpack(">II", png[16:24])
+    i, idat = 8, b""
+    while i < len(png):
+        n = struct.unpack(">I", png[i:i + 4])[0]
+        if png[i + 4:i + 8] == b"IDAT":
+            idat += png[i + 8:i + 8 + n]
+        i += 12 + n
+    raw = zlib.decompress(idat)
+    return w, h, b"".join(raw[y * (w * 4 + 1) + 1:(y + 1) * (w * 4 + 1)] for y in range(h))
+
+
+def dib(w: int, h: int, bpp: int, pixels: bytes, mask_rows: list[int], palette: bytes = b"") -> bytes:
+    import struct
+    head = struct.pack("<IiiHHIIiiII", 40, w, 2 * h, 1, bpp, 0, 0, 0, 0, len(palette) // 4, 0)
+    mstride = ((w + 31) // 32) * 4
+    mask = b"".join(bytes([m]) + b"\x00" * (mstride - 1) for m in mask_rows)
+    return head + palette + pixels + mask
+
+
+class ExeIcon(LibCase):
+    def setUp(self):
+        super().setUp()
+        server.STATE.__init__()
+
+    def test_dib_32bit_alpha_bottom_up(self):
+        # 2x2: bottom row red/green, top row blue/transparent white (alpha from the pixels, mask ignored)
+        px = bytes([0, 0, 255, 255, 0, 255, 0, 255,  255, 0, 0, 255, 255, 255, 255, 0])
+        w, h, rgba = png_pixels(exeicon.dib_to_png(dib(2, 2, 32, px, [0xFF, 0xFF])))
+        self.assertEqual((w, h), (2, 2))
+        self.assertEqual(rgba, bytes([0, 0, 255, 255, 255, 255, 255, 0, 255, 0, 0, 255, 0, 255, 0, 255]))
+
+    def test_dib_8bit_palette_and_mask(self):
+        pal = bytes([0, 0, 0, 0, 0, 0, 255, 0])                 # 0 black, 1 red (BGRx)
+        px = bytes([1, 0, 0, 0]) + bytes([0, 1, 0, 0])         # rows of 4 bytes (2 pixels + padding)
+        w, h, rgba = png_pixels(exeicon.dib_to_png(dib(2, 2, 8, px, [0b01000000, 0b00000000], pal)))
+        # top row = second stored row: black, red; bottom row: red, black with its second pixel masked out
+        self.assertEqual(rgba, bytes([0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0]))
+
+    def test_bad_dibs_are_refused(self):
+        for bad in (b"", b"x" * 40, dib(5000, 5000, 32, b"", []), dib(2, 2, 16, b"\x00" * 16, [0, 0])):
+            self.assertIsNone(exeicon.dib_to_png(bad))
+
+    def test_group_picks_the_largest(self):
+        import struct
+        ent = lambda w, bits, nid: struct.pack("<BBBBHHIH", w, w, 0, 0, 1, bits, 100, nid)
+        group = struct.pack("<HHH", 0, 1, 3) + ent(16, 32, 1) + ent(0, 32, 7) + ent(48, 32, 3)
+        self.assertEqual(exeicon.best_entry(group), 7)
+        self.assertIsNone(exeicon.best_entry(b"\x00\x00\x02\x00\x01\x00"))
+
+    def test_main_exe_choice(self):
+        d = self.root / "Some Game"
+        (d / "Binaries" / "Win64").mkdir(parents=True)
+        (d / "unins000.exe").write_bytes(b"MZ" * 900)
+        (d / "UnityCrashHandler64.exe").write_bytes(b"MZ" * 900)
+        (d / "Binaries" / "Win64" / "SomeGame-Win64-Shipping.exe").write_bytes(b"MZ" * 10)
+        self.assertEqual(exeicon.main_exe(d).name, "SomeGame-Win64-Shipping.exe")    # one level down
+        (d / "tool.exe").write_bytes(b"MZ" * 50)
+        (d / "SomeGame.exe").write_bytes(b"MZ")
+        self.assertEqual(exeicon.main_exe(d).name, "SomeGame.exe")                   # named like the folder
+        self.assertEqual(exeicon.main_exe(d, ["Binaries/Win64/SomeGame-Win64-Shipping.exe"]).parent.name, "Win64")
+
+    def test_cover_route_falls_back_to_the_icon_and_caches_it(self):
+        icon = exeicon._png(1, 1, b"\x01\x02\x03\xff")
+        with mock.patch.object(exeicon, "read_icon_resource", return_value=icon) as r, \
+                mock.patch.object(covers, "get", return_value=None):
+            self.assertEqual(server.cover_for("fake-game"), (icon, "image/png"))
+            self.assertEqual(server.cover_for("fake-game"), (icon, "image/png"))
+            self.assertEqual(r.call_count, 1)                                        # cached
+            self.assertEqual(r.call_args[0][0].name, "FakeGame.exe")                  # from "detect"
+            (self.game_dir / "FakeGame.exe").write_bytes(b"MZ a new build of the exe")
+            server.cover_for("fake-game")
+            self.assertEqual(r.call_count, 2)                                        # the exe changed: read again
+        self.assertTrue(server._card(self.game())["has_cover"])
+
+    def test_cover_of_a_game_outside_the_catalog(self):
+        self.make_game(APPID2, "OtherGame", "7")
+        icon = exeicon._png(1, 1, b"\x01\x02\x03\xff")
+        with mock.patch.object(exeicon, "read_icon_resource", return_value=icon), \
+                mock.patch.object(covers, "get", return_value=None) as cg:
+            self.assertEqual(server.cover_for(f"steam-{APPID2}"), (icon, "image/png"))
+            self.assertEqual(cg.call_args[0][0]["appid"], APPID2)                    # Steam's header first
+            settings.update(lang_lookup=False)
+            cg.reset_mock()
+            server.cover_for(f"steam-{APPID2}")
+            cg.assert_not_called()                                                   # opted out: no Steam request
+        with self.assertRaises(LibraryError):
+            server.cover_for("steam-1")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows resources")
+    def test_real_icon_from_an_exe_on_this_pc(self):
+        png = exeicon.icon_png(Path(sys.executable))                                  # python.exe: never a game
+        self.assertIsNotNone(png)
+        self.assertEqual(png[:8], exeicon.PNG_MAGIC)

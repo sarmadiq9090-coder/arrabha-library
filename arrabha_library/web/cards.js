@@ -34,7 +34,10 @@ function card(g, grid) {
     const img = el("img", {src: "/api/cover/" + encodeURIComponent(g.id) + "?t=" + encodeURIComponent(TOKEN), alt: g.name_ar,
       decoding: "async", loading: "lazy", width: "460", height: "215"});   // only the covers near the screen
     COVERS.set(g.id, img);
-    img.addEventListener("load", () => img.closest(".cover")?.classList.remove("loading"));
+    img.addEventListener("load", () => {
+      img.closest(".cover")?.classList.remove("loading");
+      if (img.naturalWidth && img.naturalWidth === img.naturalHeight) img.classList.add("icon");   // the game's exe icon
+    });
     img.addEventListener("error", () => {
       COVERS.set(g.id, "none");
       const c = img.closest(".cover");

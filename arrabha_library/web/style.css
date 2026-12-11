@@ -87,6 +87,7 @@ section > p{margin:var(--s1) 0 var(--s4)}
 .cover{position:relative;aspect-ratio:460/215;background:var(--cover-a);overflow:hidden;border-radius:calc(var(--r-m) - 1px) calc(var(--r-m) - 1px) 0 0}
 .closed{text-align:center;padding:var(--s7) var(--s5)}
 .cover img{width:100%;height:100%;object-fit:cover;display:block}
+.cover img.icon{object-fit:contain;padding:var(--s4);box-sizing:border-box}
 .cover .type{position:absolute;inset:0;display:flex;align-items:flex-end;padding:var(--s4) var(--s4) var(--s3);
   font-family:var(--display);font-size:1.9rem;line-height:1.25;color:var(--cover-ink);
   background:repeating-linear-gradient(to bottom,transparent 0 27px,rgba(255,255,255,.07) 27px 28px),

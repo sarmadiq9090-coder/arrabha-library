@@ -25,6 +25,7 @@ from . import (
     counts,
     covers,
     diagnostics,
+    exeicon,
     health,
     installer,
     jobs,
@@ -225,7 +226,7 @@ def _card(g: dict, rated: dict | None = None) -> dict:
     if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
         j = installer.load_journal(g["id"]) or {}
         out["changed_at"] = str(j.get("time", ""))[:16].replace("T", " ")   # the last install / update / toggle
-    out["has_cover"] = bool(covers.candidates(g))
+    out["has_cover"] = bool(covers.candidates(g)) or s.get("state") not in ("no_game", "page")   # else its exe icon
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
     out["is_new"] = any(x["id"] == g["id"] and x["kind"] == "new" for x in STATE.whats_new or [])   # «جديد»
@@ -412,6 +413,30 @@ def update_all(games: list[dict]) -> dict:
             results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {e.ar}"})
             return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
     return {"ok": True, "stopped": False, "results": results, "skipped": skipped}
+
+
+def cover_for(key: str) -> tuple[bytes, str] | None:
+    """/api/cover/<key>: a catalog entry's picture (covers.py), else the icon of its exe when the game is on this PC;
+    for a game outside the catalog («حالة العربية»: ``steam-<appid>``, ``epic-…``, ``gog-…``) Steam's header (only while
+    ``lang_lookup`` allows asking Steam about games outside the catalog), else its exe icon."""
+    try:
+        g = STATE.game(key)
+    except LibraryError:
+        g = None
+    if g is not None:
+        got = covers.get(g)
+        if got:
+            return got
+        loc = installer.locate(g)
+        return exeicon.cover(key, Path(loc["dir"]), g.get("detect") or ()) if loc else None
+    x = mygames.find(key)
+    if x is None:
+        raise LibraryError("لم نجد هذه اللعبة في الفهرس. حدّث الصفحة.", "unknown_game")
+    if x["store"] == "steam" and settings.load()["lang_lookup"] is not False:
+        got = covers.get({"id": key, "store": "steam", "appid": x["appid"]})
+        if got:
+            return got
+    return exeicon.cover(key, Path(x["dir"]))
 
 
 def upcoming_view() -> list[dict]:
@@ -844,7 +869,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(api_state(q.get("q", [""])[0][:100], q.get("refresh", ["0"])[0] == "1"))
             m = re.fullmatch(r"/api/cover/([a-z0-9][a-z0-9-]{0,63})", u.path)
             if m:
-                got = covers.get(STATE.game(m.group(1)))
+                got = cover_for(m.group(1))
                 if not got:
                     return self.send_json({"ok": False}, 404)
                 return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})
