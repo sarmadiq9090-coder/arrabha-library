@@ -31,9 +31,27 @@ BIG_AR = "الملف أكبر من الحجم المذكور في الفهرس،
 
 API_HOST = "api.github.com"          # download counts only (counts.py), never a file download
 
+# The site's public game data (ratings.json, game-requests.json, ...): its 6-hourly sync publishes them on the site
+# repository's branch game-data; the copies on fastkiwi.app/data/ (main) are frozen, the fallback. Of
+# raw.githubusercontent.com only this exact prefix followed by a plain file name is allowed, and only for these reads
+# (DATA_HOSTS), never for a download of a translation or a cover.
+DATA_RAW = "https://raw.githubusercontent.com/sarmadiq9090-coder/sarmadiq9090-coder.github.io/game-data/data/"
+DATA_SITE = "https://fastkiwi.app/data/"
+DATA_HOSTS = ALLOWED_HOSTS | {DATA_RAW}     # an entry starting with https:// is an exact URL prefix, not a host
+DATA_RAW_TIMEOUT = 8                        # the first of two tries: short, so offline the two do not add up
+_DATA_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\.json")
+
+
+def _under_prefix(u, prefix: str) -> bool:
+    p = urlsplit(prefix)
+    if (u.hostname or "").lower() != p.hostname or u.query or u.fragment or not u.path.startswith(p.path):
+        return False
+    return _DATA_NAME.fullmatch(u.path[len(p.path):]) is not None
+
 
 def allowed_url(url: object, hosts: frozenset = ALLOWED_HOSTS) -> bool:
-    """https, an allowed host exactly, no credentials, no port other than 443."""
+    """https, an allowed host exactly (or, for an ``https://`` entry, that exact URL prefix + a plain file name), no
+    credentials, no port other than 443."""
     if not isinstance(url, str) or len(url) > 2048:
         return False
     try:
@@ -45,7 +63,9 @@ def allowed_url(url: object, hosts: frozenset = ALLOWED_HOSTS) -> bool:
         return False
     if port not in (None, 443):
         return False
-    return (u.hostname or "").lower() in hosts
+    if (u.hostname or "").lower() in hosts:
+        return True
+    return any(h.startswith("https://") and _under_prefix(u, h) for h in hosts)
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
@@ -122,6 +142,23 @@ def fetch_bytes(url: str, cap: int, hosts: frozenset = ALLOWED_HOSTS, timeout: i
     with _open(url, timeout, hosts, accept, headers) as resp:
         _stream(resp, cap, buf.extend)
     return bytes(buf)
+
+
+def fetch_data(name: str, cap: int, parse, fallback: bool = True, timeout: int = TIMEOUT):
+    """``parse(bytes)`` of the site's game data file ``name``: the published copy (:data:`DATA_RAW`) first; when that
+    fails (offline, HTTP error, too big, not parsable) and ``fallback``, the frozen copy on fastkiwi.app. Callers that
+    already hold a copy pass ``fallback=False``: the frozen file must never replace newer data. Raises the last error."""
+    if not _DATA_NAME.fullmatch(name):
+        raise ValueError(name)
+    tries = [(DATA_RAW + name, min(timeout, DATA_RAW_TIMEOUT))] + ([(DATA_SITE + name, timeout)] if fallback else [])
+    err: Exception | None = None
+    for url, t in tries:
+        try:
+            return parse(fetch_bytes(url, cap, hosts=DATA_HOSTS, timeout=t, accept="application/json"))
+        except (LibraryError, ValueError, UnicodeDecodeError) as e:
+            log.info("game data %s: %s", url, e)
+            err = e
+    raise err if err else LibraryError(NET_AR.format(why="لا اتصال بالموقع"), "network")
 
 
 def _sidecar(part: Path) -> Path:

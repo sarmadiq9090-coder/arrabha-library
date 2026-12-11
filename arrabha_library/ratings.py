@@ -1,5 +1,6 @@
-"""Star ratings of the translations: the site's public summary (https://fastkiwi.app/data/ratings.json, rebuilt every 6
-hours from the rating page's answers), read only, cached; and «قيّم هذا التعريب», which opens the site's rating page for
+"""Star ratings of the translations: the site's public summary (ratings.json, rebuilt every 6 hours from the rating page's
+answers and published on the site repository's game-data branch; net.fetch_data: that copy first, the frozen one on
+https://fastkiwi.app/data/ratings.json only while there is no saved copy), read only, cached; and «قيّم هذا التعريب», which opens the site's rating page for
 the installed version (the player picks the stars and one reason and presses «أرسل»; the app itself sends nothing).
 Ratings are anonymous and approximate: the site damps floods, but nothing stops one person rating twice."""
 from __future__ import annotations
@@ -15,7 +16,8 @@ from . import net, settings
 from .common import LibraryError, home, write_json
 
 log = logging.getLogger("arrabha_library")
-URL = "https://fastkiwi.app/data/ratings.json"
+NAME = "ratings.json"
+URL = net.DATA_RAW + NAME                      # first; net.DATA_SITE + NAME (frozen) is the fallback
 RATE_URL = "https://fastkiwi.app/ar/games/rate/"
 CAP = 512 << 10
 TTL_S = 3600
@@ -75,8 +77,9 @@ def load(now: float | None = None) -> dict[str, dict]:
         if mem is not None and 0 <= age < (TTL_S if _MEM["ok"] else FAIL_TTL_S):
             return mem
     try:
-        raw = json.loads(net.fetch_bytes(URL, CAP, accept="application/json", timeout=15).decode("utf-8"))
-        data, ok = clean(raw), True
+        have = bool(mem) or cache_path().is_file()          # a saved copy is never replaced by the frozen fallback
+        data = net.fetch_data(NAME, CAP, lambda b: clean(json.loads(b.decode("utf-8"))), fallback=not have, timeout=15)
+        ok = True
         try:
             write_json(cache_path(), {"games": data})
         except OSError:
