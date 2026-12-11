@@ -342,7 +342,9 @@ def parse_upcoming(data, game_ids=()) -> tuple[list[dict], list[dict]]:
     if not isinstance(raw, list):
         log.warning("catalog upcoming ignored: not a list")
         return [], [{"index": -1, "id": "", "reason": "upcoming must be a list"}]
-    have, out, skipped = set(game_ids), [], []
+    have: set = set(game_ids)
+    out: list[dict] = []
+    skipped: list[dict] = []
     for i, u in enumerate(raw[:MAX_UPCOMING]):
         e, why = validate_upcoming(u)
         if e and e["id"] in {x["id"] for x in out}:

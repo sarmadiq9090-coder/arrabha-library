@@ -257,8 +257,22 @@ def main() -> int:
     os.environ.update(ARRABHA_LIBRARY_HOME=str(p["home"]), ARRABHA_STEAM_LIBS=str(p["lib"]),
                       ARRABHA_LIBRARY_CATALOG=str(p["catalog"]), ARRABHA_EPIC_MANIFESTS=str(Path(a.dir) / "epic"),
                       ARRABHA_XBOX_DIRS=str(Path(a.dir) / "xbox"))
-    from arrabha_library import (catalog, covers, exeicon, installer, jobs, langs, net, news, popular, ratings, server,
-                                 settings, steam, stores)
+    from arrabha_library import (
+        catalog,
+        covers,
+        exeicon,
+        installer,
+        jobs,
+        langs,
+        net,
+        news,
+        popular,
+        ratings,
+        server,
+        settings,
+        steam,
+        stores,
+    )
     server.WARM_COVERS = False           # demo only: no picture fetch in the background
     # demo only, on every OS: nothing is opened, no dialog of Windows, no notification, no registry value, no request
     server.open_external = lambda target: print(f"demo: would open {target}", flush=True)

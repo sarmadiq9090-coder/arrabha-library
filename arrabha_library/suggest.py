@@ -404,8 +404,8 @@ def resend(game: dict, n: int, open_fn) -> dict:
     if it.get("id") != game["id"]:
         raise LibraryError("لم نجد هذا الاقتراح في «اقتراحاتي».", "no_suggestion")
     if it.get("kind") == "line":
-        reason = it.get("r") if it.get("r") in linereports.REASONS else REASON_OF.get(str(it.get("w") or ""), "wrong")
-        why = it.get("w") if it.get("w") in WHY else ""
+        reason = str(it.get("r")) if it.get("r") in linereports.REASONS else REASON_OF.get(str(it.get("w") or ""), "wrong")
+        why = str(it.get("w") or "") if it.get("w") in WHY else ""
         url = site_url(game["id"], str(it.get("v") or ""), str(it.get("l") or ""), reason, str(it.get("s") or ""),
                        why, str(it.get("b") or ""))
         if len(url) > MAX_URL or not re.fullmatch(r"[0-9a-f]{8}", str(it.get("b") or "")):

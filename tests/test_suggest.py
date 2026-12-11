@@ -44,7 +44,7 @@ class TextRules(LibCase):
 
     def test_plain_text_only(self):
         cur = "اضغط الزر الأحمر"
-        text, removed = suggest.clean("‮اضغط⁦ الزر​ \u0007الأحمر‬ الكبير﻿", cur)
+        text, removed = suggest.clean("‮اضغط⁦ الزر\u200b \u0007الأحمر‬ الكبير﻿", cur)
         self.assertTrue(removed)
         self.assertEqual(text, "اضغط الزر الأحمر الكبير")
         kept, removed = suggest.clean("مِئة‌الف ‏نقطة", cur)                   # what Arabic needs stays

@@ -75,7 +75,8 @@ def _find(pid: int | None) -> int | None:
             by_title.append(int(h))
         return True
     u32.EnumWindows(each, 0)
-    return (by_pid or by_title or [None])[0]
+    found = by_pid or by_title
+    return found[0] if found else None
 
 
 # ---------------------------------------------------------------- raw COM (vtable calls)
