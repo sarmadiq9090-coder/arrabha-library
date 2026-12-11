@@ -9,98 +9,113 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<a class="skip" href="#all">تخطَّ إلى قائمة التعريبات</a>
-<header class="top">
-  <h1 class="brand">مكتبة عرّبها</h1>
-  <div class="search" role="search">
-    <label for="q" class="sr-only">ابحث عن لعبة</label>
-    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="ابحث بالاسم العربي أو الإنجليزي">
-    <button id="qclear" class="iconbtn" type="button" hidden aria-label="امسح البحث">
-      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-    </button>
-    <span id="count" class="count small soft"></span>
-  </div>
-  <button id="request-top" class="secondary reqbtn" type="button" aria-describedby="request-top-why">اطلب تعريب لعبة
-    <span id="request-top-why" class="sr-only">يفتح نافذة تكتب فيها اسم اللعبة ثم يفتح موقعنا</span></button>
-  <div class="catinfo">
-    <span id="catdate" class="small soft"></span>
-    <button id="refresh" class="ghost" type="button">حدّث الفهرس</button>
-    <button id="whatsnew" class="ghost" type="button">ما الجديد <span id="whatsnew-n" class="pillcount" hidden></span></button>
-    <button id="settings" class="ghost" type="button">الإعدادات</button>
-    <button id="help" class="ghost" type="button">مساعدة</button>
-  </div>
-</header>
-
-<div id="banners" class="banners"></div>
-
-<main id="main">
-  <div class="toolbar">
-    <label for="sort">رتّب حسب</label>
-    <select id="sort">
-      <option value="">ترتيب الفهرس</option>
-      <option value="newest">الأحدث</option>
-      <option value="downloads">الأكثر تنزيلاً</option>
-      <option value="az">الاسم (أ–ي)</option>
-      <option value="status">ما يحتاج انتباهك أولاً</option>
-    </select>
-    <label for="show">اعرض</label>
-    <select id="show">
-      <option value="">الكل</option>
-      <option value="mine">ألعابي على هذا الجهاز</option>
-      <option value="installed">التعريبات المثبّتة</option>
-      <option value="updates">لها تحديث</option>
-      <option value="new">المضافة حديثاً</option>
-    </select>
-    <label for="scope">نوع التعريب</label>
-    <select id="scope">
-      <option value="">الكل</option>
-      <option value="full">تعريب كامل</option>
-      <option value="menus">القوائم فقط</option>
-    </select>
-  </div>
-  <section id="mine" aria-labelledby="mine-h" hidden>
-    <div class="sechead">
-      <h2 id="mine-h">ألعابك المتوافقة</h2>
-      <span class="withwhy">
-        <button id="installall" class="secondary" type="button" aria-describedby="installall-why">ثبّت كل تعريبات ألعابي</button>
-        <span id="installall-why" class="why" hidden></span>
-        <button id="updateall" class="secondary" type="button" hidden>حدّث كل التعريبات</button>
-      </span>
+<a class="skip" href="#lbody">تخطَّ إلى القائمة</a>
+<!-- The program's frame (2026-12-11, the sibling «عرّبها»'s shell): the side bar on the start side, the work area beside
+     it (the list or a page, and the chosen game's details panel), the status bar along the bottom. The window itself
+     never scrolls: each pane scrolls on its own. Icons: <span data-icon> filled by core.js. -->
+<div class="shell" id="shell">
+<aside class="side" id="side" aria-label="مكتبة عرّبها">
+  <div class="brand"><img src="/static/app.ico" alt="" width="28" height="28"><span class="lbl">مكتبة عرّبها</span></div>
+  <nav id="nav" aria-label="الأقسام">
+    <button type="button" class="nav" data-page="mine" id="nav-mine"><span class="ni" data-icon="home"></span><span class="lbl">ألعابي</span><span class="n" id="mine-n" hidden></span></button>
+    <button type="button" class="nav" data-page="all" id="nav-all"><span class="ni" data-icon="shelf"></span><span class="lbl">كل التعريبات</span><span class="n" id="all-n" hidden></span></button>
+    <button type="button" class="nav" data-page="updates" id="nav-updates"><span class="ni" data-icon="up"></span><span class="lbl">لها تحديث</span><span class="n w" id="updates-n" hidden></span></button>
+    <button type="button" class="nav" data-page="upcoming" id="upcoming"><span class="ni" data-icon="clock"></span><span class="lbl">قريباً</span><span class="n" id="upcoming-n" hidden></span></button>
+    <button type="button" class="nav" data-page="arabic" id="nav-arabic"><span class="ni" data-icon="lang"></span><span class="lbl">العربية في ألعابي</span></button>
+    <button type="button" class="nav" data-page="news" id="whatsnew"><span class="ni" data-icon="spark"></span><span class="lbl">ما الجديد</span><span class="n u" id="whatsnew-n" hidden></span></button>
+    <button type="button" class="nav" id="request-top" aria-describedby="request-top-why"><span class="ni" data-icon="ask"></span><span class="lbl">اطلب تعريباً</span><span id="request-top-why" class="sr-only">يفتح نافذة تكتب فيها اسم اللعبة ثم يفتح موقعنا</span></button>
+  </nav>
+  <div class="grow-space"></div>
+  <div id="jobcard"></div>
+  <div class="side-foot">
+    <div class="probrow">
+      <div class="menuwrap up">
+        <button type="button" class="nav" id="problem" aria-haspopup="menu" aria-expanded="false" aria-controls="problem-menu"><span class="ni" data-icon="alert"></span><span class="lbl">عندي مشكلة</span></button>
+        <div class="menu" id="problem-menu" role="menu" aria-label="عندي مشكلة" hidden>
+          <button type="button" role="menuitem" id="help"><span class="ni" data-icon="help"></span>مساعدة: الأسئلة الشائعة</button>
+          <button type="button" role="menuitem" id="diag"><span class="ni" data-icon="file"></span>أنشئ ملف تشخيص</button>
+          <button type="button" role="menuitem" id="keys"><span class="ni" data-icon="keys"></span>اختصارات لوحة المفاتيح</button>
+        </div>
+      </div>
+      <div class="menuwrap up">
+        <button type="button" class="more" id="morebtn" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu" aria-label="المزيد" title="المزيد"><span class="ni" data-icon="dots"></span></button>
+        <div class="menu" id="more-menu" role="menu" aria-label="المزيد" hidden>
+          <button type="button" role="menuitem" id="popular"><span class="ni" data-icon="flame"></span>الأكثر طلباً</button>
+          <button type="button" role="menuitem" id="thanks"><span class="ni" data-icon="heart"></span>شكراً للمعرّبين</button>
+          <button type="button" role="menuitem" id="appchanges"><span class="ni" data-icon="spark"></span>ما الجديد في المكتبة</button>
+          <div class="sep" role="separator"></div>
+          <button type="button" role="menuitem" id="quit"><span class="ni" data-icon="power"></span>أغلق البرنامج</button>
+        </div>
+      </div>
     </div>
-    <p class="small soft">ألعاب وجدناها على هذا الحاسوب ولها تعريب في الفهرس. «ثبّت كل تعريبات ألعابي» يثبّت التعريب لكل لعبة جاهزة هنا، واحدة بعد الأخرى، ويتوقف عند أول مشكلة ليخبرك.</p>
-    <ul id="mine-grid" class="grid" role="list"></ul>
-  </section>
+    <button type="button" class="nav" data-page="settings" id="settings"><span class="ni" data-icon="gear"></span><span class="lbl">الإعدادات</span><span class="n u" id="settings-n" hidden>تحديث</span></button>
+  </div>
+</aside>
 
-  <section id="nogames" class="nogames" aria-labelledby="nogames-h" hidden></section>
+<div class="work" id="work">
+  <div id="conn" class="conn" role="status" hidden></div>
+  <section id="banners" class="banners" aria-label="تنبيهات"></section>
+  <div class="panes" id="panes">
+    <main id="main" class="list" aria-labelledby="page-h">
+      <div class="phead">
+        <h1 id="page-h">ألعابي</h1>
+        <span id="count" class="count"></span>
+        <span class="pacts" id="pacts">
+          <span class="withwhy">
+            <button id="installall" type="button" aria-describedby="installall-why">ثبّت كل تعريبات ألعابي</button>
+            <span id="installall-why" class="why" hidden></span>
+          </span>
+          <button id="updateall" type="button" hidden>حدّث كل التعريبات</button>
+        </span>
+      </div>
+      <div class="lhead" id="lhead">
+        <div class="lsearch" role="search">
+          <span data-icon="search"></span>
+          <label for="q" class="sr-only">ابحث عن لعبة</label>
+          <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="ابحث بالاسم العربي أو الإنجليزي" aria-keyshortcuts="Control+K">
+          <button id="qclear" class="iconbtn flat" type="button" hidden aria-label="امسح البحث"><span data-icon="x"></span></button>
+          <kbd dir="ltr" aria-hidden="true">Ctrl+K</kbd>
+        </div>
+        <div class="menuwrap">
+          <button id="sortbtn" type="button" class="iconbtn" aria-haspopup="menu" aria-expanded="false" aria-controls="sort-menu" aria-label="رتّب وصفِّ" title="رتّب وصفِّ"><span data-icon="sort"></span></button>
+          <div class="menu" id="sort-menu" role="menu" aria-label="رتّب وصفِّ" hidden></div>
+        </div>
+        <div class="vseg" role="group" aria-label="طريقة العرض">
+          <button id="view-rows" type="button" class="iconbtn" aria-pressed="true" aria-label="صفوف" title="صفوف"><span data-icon="rows"></span></button>
+          <button id="view-covers" type="button" class="iconbtn" aria-pressed="false" aria-label="أغلفة كبيرة" title="أغلفة كبيرة"><span data-icon="covers"></span></button>
+        </div>
+      </div>
+      <div class="chips" id="chips" role="group" aria-label="اعرض"></div>
+      <div class="lbody" id="lbody" tabindex="-1">
+        <div class="skel" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <p class="sr-only" role="status">نحمّل القائمة…</p>
+      </div>
+    </main>
+    <aside class="detail" id="detail" aria-label="تفاصيل اللعبة" hidden>
+      <div class="dtop">
+        <button id="backlist" type="button" class="backlist"><span data-icon="back"></span>رجوع إلى القائمة</button>
+        <button id="dclose" type="button" class="iconbtn flat" aria-label="أغلق التفاصيل" title="أغلق التفاصيل (Esc)"><span data-icon="x"></span></button>
+      </div>
+      <div id="dbody" class="dbody" tabindex="-1"></div>
+    </aside>
+  </div>
+</div>
 
-  <section id="all" aria-labelledby="all-h" tabindex="-1">
-    <div class="sechead">
-      <h2 id="all-h">كل التعريبات</h2>
-    </div>
-    <ul id="all-grid" class="grid" role="list"></ul>
-    <div id="empty" class="empty" hidden></div>
-  </section>
-</main>
-
-<footer class="foot">
-  <a id="request" href="https://fastkiwi.app/ar/games/requests/">اطلب تعريب لعبة</a>
-  <button id="popular" class="linkish" type="button">الأكثر طلباً</button>
-  <button id="upcoming" class="linkish" type="button">قريباً</button>
-  <button id="thanks" class="linkish" type="button">شكراً للمعرّبين</button>
-  <button id="diag" class="linkish" type="button">أنشئ ملف تشخيص</button>
-  <button id="storage" class="linkish" type="button">مساحة التخزين</button>
-  <button id="transfer" class="linkish" type="button">انقل تعريباتي إلى جهاز آخر</button>
-  <button id="restoreall" class="linkish" type="button">أزل كل التعريبات</button>
-  <span class="small soft">الإصدار <span id="ver" dir="ltr"></span></span>
-  <button id="quit" class="ghost" type="button">أغلق البرنامج</button>
+<footer id="sbar" class="sbar" aria-label="حالة البرنامج">
+  <span id="sb-conn" class="sb-conn ok"><i class="dot"></i><span>متصل</span></span>
+  <span class="sb-cat"><span id="catdate"></span>
+    <button id="refresh" type="button" class="sbtn" title="حدّث الفهرس (F5)"><span data-icon="refresh"></span><span>حدّث الفهرس</span></button></span>
+  <span id="sb-job" class="sb-job"></span>
+  <span class="sp"></span>
+  <span class="sb-ver">الإصدار <bdi id="ver" dir="ltr"></bdi></span>
 </footer>
+</div>
 
-<dialog id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+<div class="menu ctx" id="ctx" role="menu" aria-label="إجراءات اللعبة" hidden></div>
+
+<dialog id="dlg" aria-modal="true" aria-labelledby="dlg-title">
   <form method="dialog" class="dlg">
-    <button id="dlg-x" class="iconbtn dlg-x" type="button" aria-label="أغلق النافذة">
-      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-    </button>
+    <button id="dlg-x" class="iconbtn flat dlg-x" type="button" aria-label="أغلق النافذة"><span data-icon="x"></span></button>
     <h2 id="dlg-title"></h2>
     <div id="dlg-body"></div>
     <div class="dlg-actions" id="dlg-actions"></div>

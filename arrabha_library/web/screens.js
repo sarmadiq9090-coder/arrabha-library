@@ -1,26 +1,24 @@
-/* مكتبة عرّبها: the windows that are not a game card (no games here, help, «ما الجديد في المكتبة», the app's update, storage, the gallery, requests, «الأكثر طلباً», «شكراً للمعرّبين»). Loaded after core.js (index.html: core, screens, cards, app). */
+/* مكتبة عرّبها: what is not a game in the list: the help, the shortcuts, «ما الجديد في المكتبة», the app's own update,
+   storage, the gallery, requests, «الأكثر طلباً», «شكراً للمعرّبين», and the pages «قريباً», «العربية في ألعابي» and
+   «ما الجديد». Loaded after core.js (index.html: core, screens, cards, app). */
 "use strict";
 
-/* ---------------------------------------------------------------- no game of the library on this PC */
+/* ---------------------------------------------------------------- no game of the library on this PC («ألعابي» empty) */
 function noGames(s) {
-  const box = $("nogames");
-  const none = !s.query && s.games.length > 0 && !s.games.some((g) => g.mine) && !s.catalog.error_ar
-    && !$("show").value && !$("scope").value;
-  box.hidden = !none;
-  if (!none) { box.replaceChildren(); return; }
   const gp = s.games.filter((g) => g.status && g.status.gamepass).map((g) => g.name_ar);
   const ul = el("ul", {class: "why-list"},
     el("li", {}, el("strong", {text: "اللعبة غير مثبّتة بعد: "}), document.createTextNode("ثبّتها من Steam ثم اضغط «ابحث مرة أخرى».")),
     el("li", {}, el("strong", {text: "اللعبة في مجلد آخر أو على قرص آخر: "}),
-      document.createTextNode("في بطاقة اللعبة اضغط زر النقاط (⋯) ثم «حدّد مجلد اللعبة».")),
+      document.createTextNode("افتحها في «كل التعريبات»، ثم من «المزيد» في تفاصيلها اختر «حدّد مجلد اللعبة».")),
     el("li", {}, el("strong", {text: "نسخة Game Pass أو متجر مايكروسوفت: "}),
       document.createTextNode("لا يُثبَّت عليها التعريب، لأن ويندوز يحمي ملفاتها" + (gp.length ? ". وجدنا منها: " + gp.join("، ") : "") + ".")),
     el("li", {}, el("strong", {text: "لعبتك ليست في المكتبة بعد: "}), document.createTextNode("اطلب تعريبها، ونعرّب الأكثر طلباً أولاً.")));
-  box.replaceChildren(
+  return el("div", {class: "nogames", id: "nogames", role: "region", "aria-labelledby": "nogames-h"},
     el("h2", {id: "nogames-h", text: "لم نجد على هذا الحاسوب لعبة لها تعريب هنا"}),
-    el("p", {text: "التعريبات كلها تحت. هذه أسباب شائعة لعدم ظهور لعبتك، وما تفعله في كل حالة:"}), ul,
+    el("p", {text: "التعريبات كلها في «كل التعريبات». هذه أسباب شائعة لعدم ظهور لعبتك، وما تفعله في كل حالة:"}), ul,
     el("div", {class: "acts"},
       el("button", {type: "button", class: "primary", text: "ابحث مرة أخرى", onclick: () => load({refresh: true})}),
+      el("button", {type: "button", class: "secondary", text: "اعرض كل التعريبات", onclick: () => goPage("all")}),
       el("button", {type: "button", class: "secondary", text: "اطلب تعريب لعبة", onclick: () => requestGame("")}),
       el("button", {type: "button", class: "ghost", text: "مساعدة", onclick: () => helpDialog("notfound")})));
 }
@@ -28,28 +26,29 @@ function noGames(s) {
 /* ---------------------------------------------------------------- help */
 const HELP = [
   ["install", "كيف أثبّت تعريباً؟", [
-    "ابحث عن لعبتك، ثم اضغط «ثبّت التعريب» على بطاقتها.",
+    "ابحث عن لعبتك واضغطها لتفتح تفاصيلها، ثم اضغط «ثبّت التعريب». أو اضغط الزر الذي بجانب اسمها في القائمة مباشرة.",
     "نفحص أولاً: هل اللعبة مغلقة؟ هل تكفي المساحة؟ ثم نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير.",
     "بعد التثبيت شغّل اللعبة كالعادة. إن احتاجت خطوة منك لتظهر العربية نخبرك بها."]],
-  ["notfound", "لماذا لا تظهر لعبتي في «ألعابك المتوافقة»؟", [
-    "اللعبة غير مثبّتة، أو مثبّتة في مجلد لا نعرفه: افتح بطاقتها، اضغط زر النقاط (⋯)، ثم «حدّد مجلد اللعبة».",
+  ["notfound", "لماذا لا تظهر لعبتي في «ألعابي»؟", [
+    "اللعبة غير مثبّتة، أو مثبّتة في مجلد لا نعرفه: افتحها في «كل التعريبات»، ثم من «المزيد» في تفاصيلها اختر «حدّد مجلد اللعبة».",
     "نسخة Game Pass أو متجر مايكروسوفت لا تُدعم (انظر السؤال التالي).",
-    "إن لم تكن اللعبة في المكتبة أصلاً فاضغط «اطلب تعريب لعبة». لا يلزمك أي حساب."]],
+    "إن لم تكن اللعبة في المكتبة أصلاً فاضغط «اطلب تعريباً» في الشريط الجانبي. لا يلزمك أي حساب.",
+    "صفحة «العربية في ألعابي» تعرض كل ألعاب حاسوبك: ما عرّبناه، وما فيه عربية رسمية، وما ليس فيه."]],
   ["request", "كيف أطلب تعريب لعبة؟", [
-    "اضغط «اطلب تعريب لعبة» واكتب اسمها، ثم «افتح صفحة الطلب»: تفتح صفحة الطلبات في موقعنا والاسم مكتوب، فاضغط زر الإرسال.",
-    "في «الأكثر طلباً» أسفل الصفحة ترى ما يطلبه الناس، واضغط «أريدها أيضاً» لتضيف صوتك. نعرّب الأكثر طلباً أولاً."]],
+    "اضغط «اطلب تعريباً» في الشريط الجانبي واكتب اسمها، ثم «افتح صفحة الطلب»: تفتح صفحة الطلبات في موقعنا والاسم مكتوب، فاضغط زر الإرسال.",
+    "في «الأكثر طلباً» (زر «المزيد» أسفل الشريط الجانبي) ترى ما يطلبه الناس، واضغط «أريدها أيضاً» لتضيف صوتك. نعرّب الأكثر طلباً أولاً."]],
   ["gamepass", "عندي اللعبة من Game Pass أو متجر مايكروسوفت", [
     "ويندوز يحمي ملفات هذه النسخ فلا يمكن تعديلها، وهي تختلف عن نسخة Steam التي صُنع لها التعريب.",
-    "لذلك لا نثبّت التعريب عليها كي لا تتلف اللعبة. التعريب يعمل مع نسخة Steam (أو المتجر المكتوب على البطاقة)."]],
+    "لذلك لا نثبّت التعريب عليها كي لا تتلف اللعبة. التعريب يعمل مع نسخة Steam (أو المتجر المكتوب في تفاصيل اللعبة)."]],
   ["reverted", "رجعت اللعبة إلى الإنجليزية (تحدّثت اللعبة أو أعاد Steam الملفات)", [
     "حين يحدّث Steam اللعبة أو تختار «التحقق من سلامة الملفات» قد يعيد ملفات اللعبة الأصلية مكان التعريب.",
-    "اضغط «أعد تثبيت التعريب» على بطاقة اللعبة. إن تحدّثت اللعبة فأزل التعريب أولاً ثم ثبّته من جديد.",
+    "اضغط «أعد تثبيت التعريب» في تفاصيل اللعبة. إن تحدّثت اللعبة فأزل التعريب أولاً ثم ثبّته من جديد.",
     "إن فعّلت «التشغيل مع ويندوز» من الإعدادات نخبرك بتنبيه حين يحدث هذا."]],
   ["antivirus", "نبّهني برنامج الحماية أو اختفى ملف", [
     "بعض برامج الحماية تظن خطأً أن ملفات التعريب خطرة. لا تُطفئ الحماية.",
-    "اضغط «افتح أمان Windows» على البطاقة، ثم استرجع الملف من «سجل الحماية»، ثم اضغط «أعد المحاولة»."]],
+    "اضغط «افتح أمان Windows» في تفاصيل اللعبة، ثم استرجع الملف من «سجل الحماية»، ثم اضغط «أعد المحاولة»."]],
   ["manual", "التثبيت اليدوي (بدون البرنامج)", [
-    "من زر النقاط (⋯) اختر «نزّل الملف فقط»، ثم اضغط «خطوات التثبيت اليدوي».",
+    "من «المزيد» في تفاصيل اللعبة اختر «نزّل الملف فقط»، ثم اضغط «خطوات التثبيت اليدوي».",
     "تظهر لك أربع خطوات مع زرّين: واحد يفتح الملف المنزّل، وآخر يفتح مجلد اللعبة. انسخ محتوى الملف إلى مجلد اللعبة.",
     "التثبيت من داخل البرنامج أفضل: يحفظ نسخة احتياطية وتزيله بضغطة."]],
   ["remove", "كيف أزيل التعريب أو ألعب بالإنجليزية؟", [
@@ -60,13 +59,13 @@ const HELP = [
     "لذلك نفتح صفحة التعريب وفيها الخطوات."]],
   ["storage", "كم يأخذ البرنامج من مساحة؟", [
     "النسخ الاحتياطية لملفات ألعابك الأصلية تبقى ما دام التعريب مثبّتاً، وتُحذف حين تزيله.",
-    "من «مساحة التخزين» أسفل الصفحة ترى كل شيء وتنظّف ما لا يلزم بضغطة."]],
+    "من «مساحة التخزين» في الإعدادات ترى كل شيء وتنظّف ما لا يلزم بضغطة."]],
   ["running", "قال البرنامج إن اللعبة أو Steam يعمل", [
     "أغلق اللعبة تماماً (وتأكد أنها ليست مصغّرة قرب الساعة)، ثم اضغط «أعد المحاولة».",
     "يمكن أن يبقى Steam مفتوحاً، لكن انتظر حتى ينتهي من تحديث اللعبة أو تنزيلها."]],
   ["space", "قال البرنامج إن المساحة لا تكفي", [
     "نحتاج مساحة للملف المنزّل وللنسخة الاحتياطية من ملفات اللعبة الأصلية.",
-    "احذف ما لا يلزم من القرص الذي عليه اللعبة، أو نظّف من «مساحة التخزين» أسفل الصفحة، ثم أعد المحاولة."]],
+    "احذف ما لا يلزم من القرص الذي عليه اللعبة، أو نظّف من «مساحة التخزين» في الإعدادات، ثم أعد المحاولة."]],
   ["network", "مشكلة في الاتصال أو التنزيل", [
     "تأكد أن الإنترنت يعمل، ثم أعد المحاولة. إن انقطع التنزيل نكمله من حيث توقف.",
     "بعض الشبكات تحجب مواقع التنزيل: جرّب شبكة أخرى، أو «نزّل الملف فقط» وثبّته يدوياً."]],
@@ -78,21 +77,29 @@ const HELP = [
     "أعد المحاولة بعد قليل، فربما انقطع التنزيل. إن تكرر فأرسل لنا «ملف تشخيص» لنصلح الملف."]],
   ["follow", "كيف أعرف حين يصير تعريب لعبة متاحاً؟", [
     "في «الأكثر طلباً» اضغط «أخبرني حين يصير معرّباً» بجانب اللعبة. نحفظ ذلك على جهازك فقط.",
-    "حين يُضاف تعريبها نخبرك في أعلى الصفحة، وبتنبيه من ويندوز إن فعّلت «التشغيل مع ويندوز»."]],
+    "حين يُضاف تعريبها نخبرك في أعلى البرنامج وفي «ما الجديد»، وبتنبيه من ويندوز إن فعّلت «التشغيل مع ويندوز»."]],
   ["rate", "كيف أقيّم تعريباً؟ وماذا تعني النجوم؟", [
-    "في تعريب مثبّت عندك افتح «⋯» أو «التفاصيل» واختر «قيّم هذا التعريب». تفتح صفحة في المتصفح: اختر النجوم والسبب ثم «أرسل التقييم».",
+    "في تعريب مثبّت عندك افتح تفاصيله واختر «قيّم هذا التعريب». تفتح صفحة في المتصفح: اختر النجوم والسبب ثم «أرسل التقييم».",
     "التقييم مجهول: لا يُرسل إلا اسم اللعبة ونسخة التعريب والنجوم والسبب. تظهر الأرقام حين يقيّم التعريبَ ثلاثة على الأقل، وهي تقريبية."]],
   ["report-line", "رأيت سطراً مترجماً خطأً في اللعبة: كيف أبلّغ عنه؟", [
-    "في تعريب مثبّت عندك افتح «التفاصيل» واختر «بلّغ عن سطر خاطئ». اكتب كلمات رأيتها في السطر، ثم اختر السطر والسبب واضغط «تابع إلى صفحة البلاغ».",
+    "في تعريب مثبّت عندك افتح تفاصيله واختر «بلّغ عن سطر خاطئ». اكتب كلمات رأيتها في السطر، ثم اختر السطر والسبب واضغط «تابع إلى صفحة البلاغ».",
     "تفتح صفحة في المتصفح: اضغط فيها «أرسل البلاغ». يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك. يظهر الزر في التعريبات الحديثة فقط."]],
   ["transfer", "اشتريت حاسوباً جديداً: كيف أنقل تعريباتي؟", [
-    "اضغط «انقل تعريباتي إلى جهاز آخر» أسفل الصفحة ثم «احفظ قائمة تعريباتي»، وانقل الملف إلى الجهاز الجديد.",
+    "اضغط «انقل تعريباتي إلى جهاز آخر» في الإعدادات ثم «احفظ قائمة تعريباتي»، وانقل الملف إلى الجهاز الجديد.",
     "هناك ثبّت المكتبة وألعابك، ثم افتح القائمة: نثبّت كل التعريبات الجاهزة بضغطة."]],
   ["keys", "اختصارات لوحة المفاتيح", [
-    "/ : انتقل إلى البحث.  ؟ : افتح المساعدة.  Esc : أغلق النافذة أو التنبيه أو امسح البحث.",
-    "في قائمة النقاط (⋯) تنقّل بالسهمين."]],
+    "Ctrl+K أو / : البحث.  F5 : حدّث الفهرس.  Ctrl+1 إلى Ctrl+6 : الأقسام.  Esc : أغلق التفاصيل أو النافذة أو امسح البحث.",
+    "على لعبة في القائمة: Enter يفتح تفاصيلها، Ctrl+P للّعب، Delete للإزالة (نسألك أولاً)، وزر الفأرة الأيمن أو Shift+F10 لقائمة إجراءاتها.",
+    "القائمة كاملة في «عندي مشكلة» ← «اختصارات لوحة المفاتيح»، أو اضغط ؟."]],
+  ["auto", "كيف يعمل «حدّث تعريباتي وحدك»؟", [
+    "تشغّله من الإعدادات. حين يصدر تحديث لتعريب مثبّت نثبّته بلا ضغطة: والبرنامج مفتوح (بعد دقيقتين من فتحه ثم كل ساعة)، ومع الفحص اليومي إن كان «التشغيل مع ويندوز» مفعّلاً.",
+    "فقط إن كان التحديث مجرَّباً على نسخة لعبتك، واللعبة مغلقة، وSteam لا يحدّثها، والمساحة تكفي. لا نلمس تعريباً تغيّرت ملفاته أو معه تعديلات أخرى.",
+    "محاولة واحدة لكل نسخة. إن تعذّرت تراها في «ألعابي» وفي الإعدادات، فحدّثه بنفسك. ونحتفظ بالنسخة السابقة لترجع إليها."]],
+  ["arabic", "ما صفحة «العربية في ألعابي»؟", [
+    "تعرض كل ألعاب حاسوبك: «معرّبة عندنا»، أو «فيها عربية رسمية» (ومعها طريقة تفعيلها)، أو «بلا عربية» (فاطلب تعريبها)، أو «غير معروف».",
+    "لنعرف لغات لعبة Steam نسأل متجر Steam برقمها فقط، ونحفظ الجواب أسبوعاً. توقفه من الإعدادات متى شئت."]],
   ["stuck", "لم أجد حلاً", [
-    "اضغط «أنشئ ملف تشخيص» أسفل الصفحة وأرسله لنا مع وصف المشكلة. لا يحوي اسمك ولا ملفاتك الشخصية."]],
+    "من «عندي مشكلة» في الشريط الجانبي اضغط «أنشئ ملف تشخيص» وأرسله لنا مع وصف المشكلة. لا يحوي اسمك ولا ملفاتك الشخصية."]],
 ];
 async function helpDialog(open) {
   const items = HELP.map(([key, q, lines]) => {
@@ -113,6 +120,7 @@ async function helpDialog(open) {
 }
 $("help").addEventListener("click", () => helpDialog());
 
+
 /* «ما الحل؟» on an error: the help answer for that error */
 const HELP_FOR = {
   steam_running: "running", steam_busy: "running", game_running: "running", tasklist: "running",
@@ -125,15 +133,6 @@ function helpAction(code) {
   const key = HELP_FOR[code];
   return key ? {text: "ما الحل؟", run: () => helpDialog(key)} : undefined;
 }
-
-/* keyboard: «/» the search, «؟» the help (never while typing or with a window open) */
-document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.altKey || e.metaKey || $("dlg").open) return;
-  const t = e.target;
-  if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
-  if (e.key === "/") { e.preventDefault(); $("q").focus(); }
-  else if (e.key === "?" || e.key === "؟") { e.preventDefault(); helpDialog("keys"); }
-});
 
 /* ---------------------------------------------------------------- «ما الجديد في المكتبة» (the app itself) */
 function changesList(groups) {
@@ -182,6 +181,7 @@ async function appUpdate(lib) {
   } else toast("فتحنا المجلد. الملف اسمه " + x.file + ".");
 }
 
+
 /* ---------------------------------------------------------------- storage */
 async function storageDialog() {
   const r = await api("/api/storage", {});
@@ -207,10 +207,8 @@ async function storageDialog() {
     el("button", {type: "button", class: "linkish", text: "افتح مجلد بيانات البرنامج", onclick: () => api("/api/open-data-folder", {}).then(okOrToast)})],
     [{text: "إغلاق", value: true, cls: "primary"}]);
 }
-$("storage").addEventListener("click", storageDialog);
 
 /* ---------------------------------------------------------------- before / after gallery */
-function shotSrc(g, n, side) { return "/api/shot/" + encodeURIComponent(g.id) + "/" + n + "/" + side + "?t=" + encodeURIComponent(TOKEN); }
 function gallery(g) {
   const track = el("div", {class: "gtrack", tabindex: "0", role: "group", "aria-label": "صور قبل التعريب وبعده، استعمل الأسهم للتنقل"});
   g.shots.forEach((x, n) => {
@@ -240,6 +238,7 @@ function gallery(g) {
     [{text: "إغلاق", value: true, cls: "primary"}]);
   $("dlg").classList.add("wide");
 }
+
 
 /* ---------------------------------------------------------------- request a translation */
 async function requestGame(prefill) {
@@ -276,7 +275,7 @@ async function popularDialog(refresh) {
     const li = el("li", {}, el("div", {}, el("strong", {dir: "auto", text: x.name}), el("small", {class: "soft", text: people(x.count)})),
       el("bdi", {class: "size", dir: "ltr", text: String(x.count)}));
     if (x.game) li.append(el("button", {type: "button", class: "ghost", text: "معرّبة الآن", onclick: () => {
-      $("dlg").close(); $("q").value = x.name; $("qclear").hidden = false; load(); }}));
+      $("dlg").close(); goPage("all"); $("q").value = x.name; $("qclear").hidden = false; load(); }}));
     else {
       li.append(el("button", {type: "button", class: "ghost", text: "أريدها أيضاً", "aria-label": "أريد تعريب " + x.name + " أيضاً",
         onclick: () => api("/api/request-game", {name: x.name, open: true}).then((y) => { okOrToast(y);
@@ -309,35 +308,179 @@ function followButton(name, on) {
   return b;
 }
 
-/* ---------------------------------------------------------------- «قريباً» (the catalog's announced translations) */
-async function upcomingDialog() {
-  const r = await api("/api/upcoming", {});
-  if (!r.upcoming) { okOrToast(r); return; }
-  const body = [el("p", {text: "تعريبات نعمل عليها الآن. اضغط «أخبرني حين تجهز» ونخبرك حين تُنشر."})];
-  if (!r.upcoming.length) body.push(el("p", {class: "soft", text: "لا توجد تعريبات معلنة الآن."}));
-  const ul = el("ul", {class: "store-list"});
-  for (const x of r.upcoming) {
-    const info = el("div", {}, el("strong", {text: x.name_ar}), el("small", {class: "soft", dir: "auto", text: x.name_en}));
-    if (x.owned) info.append(el("small", {class: "soft", text: "اللعبة على حاسوبك"}));
-    if (x.expected) info.append(el("small", {class: "soft"}, document.createTextNode("الموعد المتوقع: "), el("bdi", {dir: "ltr", text: x.expected})));
-    if (x.note_ar) info.append(el("small", {class: "soft", text: x.note_ar}));
-    const b = el("button", {type: "button", class: "ghost follow", "aria-label": "أخبرني حين يجهز تعريب " + x.name_ar});
-    const show = (v) => { b.setAttribute("aria-pressed", String(v)); b.replaceChildren(icon(v ? "ok" : "bell"),
-      document.createTextNode(v ? " سنخبرك" : " أخبرني حين تجهز")); };
-    show(!!x.followed);
-    b.addEventListener("click", async () => {
-      const v = b.getAttribute("aria-pressed") !== "true";
-      const y = await api("/api/follow", {upcoming: x.id, on: v});
-      if (!y.ok) { okOrToast(y); return; }
-      show(v);
-      toast(v ? "سنخبرك حين يُنشر تعريب " + x.name_ar + "." : "ألغينا المتابعة.");
-    });
-    ul.append(el("li", {}, info, b));
+
+/* ---------------------------------------------------------------- keyboard shortcuts (listed here and in the help) */
+const KEYS = [
+  ["ابحث عن لعبة", ["Ctrl+K", "/"]],
+  ["حدّث الفهرس وحالة الألعاب", ["F5", "Ctrl+R"]],
+  ["انتقل بين الأقسام: ألعابي، كل التعريبات، لها تحديث، قريباً، العربية في ألعابي، ما الجديد", ["Ctrl+1 … Ctrl+6"]],
+  ["الإعدادات", ["Ctrl+,"]],
+  ["تنقّل في القائمة", ["↑", "↓"]],
+  ["افتح تفاصيل اللعبة المحدّدة", ["Enter"]],
+  ["العب اللعبة المحدّدة (إن كان تعريبها مثبّتاً)", ["Ctrl+P"]],
+  ["افتح مجلد اللعبة المحدّدة", ["Ctrl+O"]],
+  ["أزل تعريب اللعبة المحدّدة (نسألك أولاً)", ["Delete"]],
+  ["قائمة إجراءات اللعبة", ["Shift+F10", "زر الفأرة الأيمن"]],
+  ["أغلق التفاصيل أو القائمة أو النافذة، أو امسح البحث", ["Esc"]],
+  ["هذه القائمة", ["?"]],
+];
+function keysDialog() {
+  const t = el("table", {class: "keytable"}, el("caption", {class: "sr-only", text: "اختصارات لوحة المفاتيح"}));
+  const tb = el("tbody");
+  for (const [what, keys] of KEYS) {
+    const td = el("td");
+    keys.forEach((k, i) => { if (i) td.append(document.createTextNode(" أو ")); td.append(/^[A-Za-z0-9+,?/↑↓ …]+$/.test(k) ? el("kbd", {text: k}) : el("span", {text: k})); });
+    tb.append(el("tr", {}, el("td", {text: what}), td));
   }
-  if (r.upcoming.length) body.push(ul);
-  dialog("قريباً", body, [{text: "إغلاق", value: true, cls: "primary"}]);
+  t.append(tb);
+  return dialog("اختصارات لوحة المفاتيح", [t, el("p", {class: "small soft", text: "لا تعمل الاختصارات وأنت تكتب في مربع نص، إلا Esc و Ctrl+K."})],
+    [{text: "حسناً", value: true, cls: "primary"}], {focus: "primary"});
 }
-$("upcoming").addEventListener("click", () => upcomingDialog());
+$("keys").addEventListener("click", keysDialog);
+
+/* ---------------------------------------------------------------- the pages that are not a list of translations */
+function pageError(r) {
+  return el("div", {class: "empty"}, el("span", {class: "eic"}, icon("wifi")), el("h2", {text: "تعذّر عرض هذه الصفحة الآن"}),
+    el("p", {text: (r && r.message_ar) || "حاول مرة أخرى بعد قليل."}),
+    el("div", {class: "acts"}, el("button", {type: "button", class: "secondary", text: "حاول مرة أخرى", onclick: () => showPage()})));
+}
+function followToggle(label, on, send, done) {
+  const b = el("button", {type: "button", class: "follow", "aria-label": label});
+  const show = (v) => { b.setAttribute("aria-pressed", String(v)); b.replaceChildren(icon(v ? "ok" : "bell"),
+    document.createTextNode(v ? "سنخبرك" : "أخبرني حين تجهز")); };
+  show(!!on);
+  b.addEventListener("click", async () => {
+    const v = b.getAttribute("aria-pressed") !== "true";
+    const y = await send(v);
+    if (!y.ok) { okOrToast(y); return; }
+    show(v);
+    toast(done(v));
+  });
+  return b;
+}
+
+/* «قريباً»: announced translations, a shelf of covers; «عندك هذه اللعبة» when it is on this PC */
+async function upcomingPage(body) {
+  const r = await api("/api/upcoming", {});
+  if (PAGE !== "upcoming") return;
+  if (!r.upcoming) { body.replaceChildren(pageError(r)); return; }
+  $("count").textContent = r.upcoming.length ? r.upcoming.length + " قادمة" : "";
+  const out = [el("p", {class: "intro", text: "تعريبات نعمل عليها الآن. اضغط «أخبرني حين تجهز» ونخبرك حين تُنشر: في «ما الجديد»، "
+    + "وبتنبيه من ويندوز إن كان «التشغيل مع ويندوز» مفعّلاً. لا يُرسل شيء من جهازك."})];
+  if (!r.upcoming.length) {
+    out.push(el("div", {class: "empty"}, el("span", {class: "eic"}, icon("clock")), el("h2", {text: "لا توجد تعريبات معلنة الآن"}),
+      el("p", {text: "اطلب تعريب لعبتك، ونعرّب الأكثر طلباً أولاً."}),
+      el("div", {class: "acts"}, el("button", {type: "button", class: "secondary", text: "اطلب تعريب لعبة", onclick: () => requestGame("")}))));
+    body.replaceChildren(...out);
+    return;
+  }
+  const mineFirst = [...r.upcoming].sort((a, b) => Number(!!b.owned) - Number(!!a.owned));
+  const ul = el("ul", {class: "tiles uptiles"});
+  for (const x of mineFirst) {
+    const key = x.owned && x.store === "steam" && /^[0-9]{1,10}$/.test(x.appid || "") ? "steam-" + x.appid : "";
+    const pic = art(key, x.name_ar, "tart", !!key);
+    if (x.owned) pic.append(el("span", {class: "own"}, el("span", {text: "عندك هذه اللعبة"})));
+    const info = el("div", {class: "upinfo"}, el("span", {class: "nm", text: x.name_ar}));
+    if (x.name_en) info.append(el("bdi", {class: "en", dir: "ltr", lang: "en", text: x.name_en}));
+    if (x.expected) info.append(el("span", {class: "meta"}, document.createTextNode("الموعد المتوقع: "), el("bdi", {dir: "ltr", text: x.expected})));
+    if (x.note_ar) info.append(el("span", {class: "meta", text: x.note_ar}));
+    info.append(el("div", {class: "acts"}, followToggle("أخبرني حين يجهز تعريب " + x.name_ar, x.followed,
+      (v) => api("/api/follow", {upcoming: x.id, on: v}), (v) => v ? "سنخبرك حين يُنشر تعريب " + x.name_ar + "." : "ألغينا المتابعة.")));
+    ul.append(el("li", {class: "tile up", "data-up": x.id}, pic, info));
+  }
+  out.push(ul);
+  body.replaceChildren(...out);
+}
+
+/* «حالة العربية في كل ألعابي»: every game on this PC, ours or not, in one of four states */
+const AR_STATE = {
+  ours: ["k", "معرّبة عندنا"],
+  official: ["k", "فيها عربية رسمية"],
+  none: ["w", "بلا عربية"],
+  unknown: ["i", "غير معروف"],
+};
+let arFilter = "", arTimer = null;
+async function arabicPage(body) {
+  clearTimeout(arTimer);
+  const r = await api("/api/arabic-status", {});
+  if (PAGE !== "arabic") return;
+  if (!r.games) { body.replaceChildren(pageError(r)); return; }
+  const keep = body.scrollTop;
+  $("count").textContent = r.games.length ? r.games.length + " لعبة على هذا الحاسوب" : "";
+  const out = [];
+  const exp = el("div", {class: "explain"}, el("strong", {text: "كيف نعرف؟"}),
+    el("p", {text: "«معرّبة عندنا»: لها تعريب في هذه المكتبة. لباقي ألعاب Steam نسأل متجر Steam عن لغاتها: نرسل رقم اللعبة فقط، "
+      + "بلا حساب ولا أي معلومة أخرى، لعبةً بعد لعبة على مهل، ونحفظ الجواب أسبوعاً. ألعاب المتاجر الأخرى تبقى «غير معروف»."}));
+  if (!r.lookup) {
+    exp.append(el("p", {}, el("strong", {text: "السؤال متوقف الآن من الإعدادات، "}),
+      document.createTextNode("فنعرض ما نعرفه فقط.")),
+      el("div", {class: "acts"}, el("button", {type: "button", class: "secondary", "data-act": "lookup-on", text: "شغّل السؤال من الإعدادات",
+        onclick: () => goPage("settings", "set-lang")})));
+  } else exp.append(el("div", {class: "acts"}, el("button", {type: "button", class: "linkish", text: "أوقف السؤال من الإعدادات",
+    onclick: () => goPage("settings", "set-lang")})));
+  out.push(exp);
+  if (r.pending > 0) out.push(el("p", {class: "note r", role: "status"}, el("span", {text: "نسأل متجر Steam عن " + r.pending
+    + (r.pending === 1 ? " لعبة" : " ألعاب") + " الآن. تمتلئ القائمة وحدها؛ لا تحتاج أن تنتظر هنا."})));
+  else if (r.later) out.push(el("p", {class: "note w", text: "لم نستطع السؤال عن بعض الألعاب الآن (لا اتصال، أو طلب المتجر أن ننتظر). نعيد المحاولة لاحقاً وحدنا."}));
+  if (!r.games.length) {
+    out.push(el("div", {class: "empty"}, el("span", {class: "eic"}, icon("gamepad")), el("h2", {text: "لم نجد ألعاباً على هذا الحاسوب"}),
+      el("p", {text: "نقرأ ألعاب Steam وEpic وGOG المثبّتة. إن كانت لعبتك في مجلد آخر فحدّده من تفاصيلها في «كل التعريبات»."})));
+    body.replaceChildren(...out);
+    return;
+  }
+  const chips = el("div", {class: "chips arch", role: "group", "aria-label": "اعرض"});
+  const opts = [["", "الكل", r.games.length], ...Object.entries(AR_STATE).map(([k, [, t]]) => [k, t, r.counts[k] || 0])];
+  for (const [k, t, n] of opts) {
+    chips.append(el("button", {type: "button", class: "chip", "aria-pressed": String(arFilter === k), "data-filter": k,
+      onclick: () => { arFilter = k; arabicPage(body); }}, el("span", {text: t}), el("span", {class: "cn", text: String(n)})));
+  }
+  out.push(chips);
+  const ul = el("ul", {class: "lrows arlist"});
+  for (const x of r.games.filter((x) => !arFilter || x.arabic === arFilter)) {
+    const [tone, label] = AR_STATE[x.arabic] || AR_STATE.unknown;
+    const sub = el("span", {class: "sub"}, el("span", {class: "st " + tone, text: label + (x.arabic === "official" && x.audio ? "، بصوت عربي أيضاً" : "")}),
+      el("span", {class: "sep", "aria-hidden": "true", text: "·"}), el("span", {text: {steam: "Steam", epic: "Epic", gog: "GOG"}[x.store] || x.store}));
+    const txt = el("span", {class: "rtxt"}, el("bdi", {class: "nm", dir: "auto", text: x.name}), sub);
+    if (x.arabic === "official") txt.append(el("span", {class: "how", text: "فعّلها من إعدادات اللغة داخل اللعبة، أو في Steam: زر أيمن على اللعبة ← خصائص ← عام ← اللغة ← العربية."}));
+    if (x.arabic === "unknown" && r.pending > 0 && x.store === "steam" && r.lookup) sub.append(el("span", {class: "sk line", "aria-hidden": "true"}));
+    const li = el("li", {class: "lrow arow", "data-key": x.key}, el("div", {class: "rowlink"}, art(x.cover, x.name, "thumb", true), txt));
+    if (x.arabic === "ours" && x.id) li.append(el("button", {type: "button", class: "go k", "data-act": "card", text: "افتح تعريبها",
+      "aria-label": "افتح تعريب " + x.name, onclick: () => openFromAnywhere(x.id)}));
+    else if (x.arabic === "none") li.append(el("button", {type: "button", class: "go w", "data-act": "request", text: "اطلب تعريبها",
+      "aria-label": "اطلب تعريب " + x.name, onclick: () => requestGame(x.name)}));
+    ul.append(li);
+  }
+  out.push(ul.childElementCount ? ul : el("p", {class: "soft", text: "لا ألعاب في هذا القسم."}));
+  body.replaceChildren(...out);
+  body.scrollTop = keep;
+  if (r.pending > 0 && r.lookup) arTimer = setTimeout(() => { if (PAGE === "arabic" && !document.hidden) arabicPage(body); }, 2500);
+}
+
+/* «ما الجديد»: translations added or updated since the last visit (open one: its details) */
+function newsPage(body) {
+  const list = (S && S.whats_new) || [];
+  $("count").textContent = list.length ? list.length + " جديد" : "";
+  const out = [];
+  if (!list.length) {
+    out.push(el("div", {class: "empty"}, el("span", {class: "eic"}, icon("spark")), el("h2", {text: "لا جديد الآن"}),
+      el("p", {text: "نخبرك هنا حين يُضاف تعريب جديد أو يُحدَّث تعريب."})));
+  } else {
+    const ul = el("ul", {class: "lrows wnlist"});
+    for (const x of list) {
+      const g = S.games.find((y) => y.id === x.id);
+      const sub = el("span", {class: "sub"}, el("span", {class: "st " + (x.kind === "new" ? "k" : "r"), text: x.kind === "new" ? "جديد" : "تحديث"}),
+        el("span", {class: "sep", "aria-hidden": "true", text: "·"}), el("bdi", {dir: "ltr", text: x.version || ""}));
+      if (x.added) sub.append(el("span", {class: "sep", "aria-hidden": "true", text: "·"}), el("span", {text: "أُضيف " + x.added}));
+      const inner = [art(x.id, x.name_ar, "thumb", !!(g && g.has_cover)), el("span", {class: "rtxt"}, el("span", {class: "nm", text: x.name_ar}), sub)];
+      ul.append(el("li", {class: "lrow", "data-wn": x.id}, g
+        ? el("button", {type: "button", class: "rowlink", "data-act": "open", onclick: () => openFromAnywhere(x.id)}, ...inner)
+        : el("div", {class: "rowlink"}, ...inner)));
+    }
+    out.push(ul);
+  }
+  out.push(el("div", {class: "acts"}, el("button", {type: "button", class: "ghost", text: "ما الجديد في المكتبة نفسها", onclick: () => appChangesDialog()})));
+  body.replaceChildren(...out);
+}
 
 /* ---------------------------------------------------------------- «شكراً للمعرّبين» (from the catalog) */
 function thanksDialog() {

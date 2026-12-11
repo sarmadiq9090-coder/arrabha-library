@@ -148,6 +148,6 @@ class Contrast(LibCase):
         light = tok(css.split("@media (prefers-color-scheme:dark)")[0])
         dark = {**light, **tok(css.split(":root[data-theme=dark]{")[1].split("}")[0])}
         for name, t in (("light", light), ("dark", dark)):
-            for bg in ("card", "paper"):
+            for bg in ("card", "bg"):
                 self.assertGreaterEqual(ratio(t["line"], t[bg]), 3.0, f"{name} radio ring on {bg}")
-                self.assertGreaterEqual(ratio(t["soft"], t[bg]), 4.5, f"{name} small grey text on {bg}")
+                self.assertGreaterEqual(ratio(t["muted"], t[bg]), 4.5, f"{name} small grey text on {bg}")

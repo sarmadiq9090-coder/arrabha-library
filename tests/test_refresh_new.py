@@ -82,5 +82,5 @@ class NewMark(LibCase):
                        "busyId !== null", '$("dlg").open', "document.hidden", "if (opts.refresh) lastFresh = Date.now();"):
             self.assertIn(needle, js)
         cards = (WEB / "cards.js").read_text(encoding="utf-8")
-        self.assertIn('if (g.is_new) body.append(el("p", {class: "newmark"}', cards)
+        self.assertIn('if (g.is_new) badges.append(el("span", {class: "badge new newmark"', cards)
         self.assertIn('text: "جديد"', cards)

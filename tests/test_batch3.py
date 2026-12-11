@@ -17,7 +17,7 @@ class Settings(LibCase):
     def test_defaults_set_and_validate(self):
         self.assertEqual(settings.public(), {"theme": "auto", "font": 0, "download_dir": "", "autostart": False,
                                              "guide_done": False, "auto_reapply": False, "auto_update": False,
-                                             "lang_lookup": True})
+                                             "lang_lookup": True, "list_view": "rows"})
         settings.set_user({"theme": "dark", "font": 2, "guide_done": True})
         self.assertEqual(settings.load()["theme"], "dark")
         self.assertTrue(settings.load()["guide_done"])            # the guide is never shown again
