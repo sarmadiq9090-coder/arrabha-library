@@ -89,7 +89,7 @@ function row(g) {
   const txt = el("span", {class: "rtxt"}, el("span", {class: "nm", text: g.name_ar}), sub);
   if (busyId === g.id) txt.append(el("span", {class: "mini" + (lastJob && lastJob.total && lastJob.step === "download" ? "" : " indet"), "data-mini": g.id}, el("i")));
   li.append(el("button", {type: "button", class: "rowlink", "data-act": "open", "aria-current": SEL === g.id ? "true" : null,
-    "aria-label": g.name_ar + "، " + s.label, onclick: () => openGame(g.id)},
+    "aria-label": g.name_ar + "، " + s.label + (g.name_en ? "، " + g.name_en : ""), onclick: () => openGame(g.id)},
     art(g.id, g.name_ar, "thumb", g.has_cover), txt));
   li.append(el("button", {type: "button", class: "go " + m.tone, "data-act": m.act, "aria-label": m.text + ": " + g.name_ar, title: m.text,
     onclick: m.run}, m.icon ? icon(m.icon) : null, document.createTextNode(m.text)));
