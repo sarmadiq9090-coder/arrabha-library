@@ -718,6 +718,13 @@ function pollRender() {
     p.hidden = false; p.replaceChildren(progressView(lastJob));
   });
   const pct = lastJob.total && lastJob.step === "download" ? Math.min(100, Math.round(lastJob.got * 100 / lastJob.total)) : null;
+  const g = busyId && S && S.games.find((x) => x.id === busyId);
+  if (g) document.querySelectorAll(`#lbody .card[data-id="${CSS.escape(busyId)}"]`).forEach((c) => {   // its row says so too
+    const s = stateOf(g), st = c.querySelector(".st");
+    if (st && st.textContent !== s.label) { st.textContent = s.label; st.className = "st " + s.tone; }
+    const at = c.querySelector(".rtxt, .tband");
+    if (at && !c.querySelector("[data-mini]")) at.append(el("span", {class: "mini indet", "data-mini": busyId}, el("i")));
+  });
   if (busyId) document.querySelectorAll(`[data-mini="${CSS.escape(busyId)}"]`).forEach((m) => {
     m.classList.toggle("indet", pct === null);
     m.firstElementChild.style.setProperty("width", pct === null ? "" : pct + "%");

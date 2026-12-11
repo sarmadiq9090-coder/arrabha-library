@@ -132,8 +132,8 @@ function render() {
   $("settings-n").hidden = !c.library;
   $("settings").setAttribute("aria-label", c.library ? "الإعدادات، تحديث للبرنامج متاح" : "الإعدادات");
   /* the status bar */
-  const offline = c.origin === "cache" || (!!c.error_ar);
-  $("catdate").textContent = offline ? "بلا اتصال · آخر تحديث " + (c.updated || "غير معروف") : (c.updated ? "الفهرس: " + c.updated : "");
+  $("catdate").textContent = c.origin === "cache" ? "الفهرس: آخر نسخة محفوظة" + (c.updated ? " (" + c.updated + ")" : "")
+    : c.error_ar ? "الفهرس: تعذّر تحميله" : (c.updated ? "الفهرس: " + c.updated : "");
   /* the banners (above the panes) */
   const bs = [];
   if (s.blocked_ar) bs.push({cls: "bad", text: s.blocked_ar,
@@ -238,7 +238,9 @@ function renderList() {
   const keep = body.querySelector(".lrows, .tiles, .empty, .nogames") ? body.scrollTop : 0;
   const out = [];
   if (busyId === "") out.push(el("div", {class: "note r"}, el("strong", {text: jobTitle()}), el("div", {class: "progress", "data-progress": APP_JOB_ALL, hidden: true})));
-  if (PAGE === "mine" && !s.query && s.games.length > 0 && base.length === 0 && !s.catalog.error_ar) out.push(noGames(s));
+  const none = PAGE === "mine" && !s.query && s.games.length > 0 && base.length === 0 && !s.catalog.error_ar;
+  $("lhead").hidden = none; $("chips").hidden = none || PAGE === "updates";   // nothing to search or filter: the reasons only
+  if (none) out.push(noGames(s));
   else if (!view.length) out.push(emptyState(base));
   else {
     for (const [tone, title, games] of groupsOf(view)) {
