@@ -12,7 +12,9 @@ version kept for «ارجع للنسخة السابقة», the old version put b
 One attempt per version: ``auto_tried`` {id: "version|sha256"} is saved BEFORE the attempt, so a failure (or a crash in
 the middle) is never retried for the same version; a newer version (or a republished zip) gets one attempt of its own.
 Only a reason that is about the moment (the game or Steam running, no space, another job) puts it back for later.
-``auto_failed`` {id: {version, message_ar, date}} is shown on the page until the translation is up to date again.
+``auto_failed`` {id: {version, message_ar, date}} is shown on the page until the translation is up to date again. It is
+written together with ``auto_tried`` («انقطع», for a crash in the middle: the next start puts the old version back and
+the player is told) and replaced by the real outcome when the attempt ends.
 
 Translations whose files someone else changed since the install (the quick check's ``check_ar``) are left alone: a
 manual «حدّث» shows that warning first, so the automatic one never writes over those files; the page shows them as
@@ -32,6 +34,8 @@ log = logging.getLogger("arrabha_library")
 LATER = frozenset({"game_running", "steam_running", "steam_busy", "tasklist", "build_mismatch", "busy", "no_space",
                    "journal_corrupt", "no_game", "cancelled"})
 SPACE_AR = "المساحة غير كافية على القرص."
+INTERRUPTED_AR = ("انقطع التحديث التلقائي قبل أن يكتمل (ربما أُطفئ الحاسوب أو أُغلق البرنامج)، فأرجعنا النسخة السابقة عند "
+                  "التشغيل التالي. حدّثه بنفسك متى شئت.")
 NOT_DONE_AR = "لم يكتمل التحديث، والنسخة المثبّتة باقية."
 
 
@@ -92,12 +96,13 @@ def run(games: list[dict]) -> dict:
             log.info("auto-update of %s not now: %s", gid, e.code)
             res["later"].append(gid)
             continue
-        _remember(gid, _key(g))                       # before the attempt: never a second try of this version
+        _begin(gid, _key(g), item)                    # before the attempt: never a second try; a crash is told
         try:
             r = installer.update(g)
         except LibraryError as e:
             if e.code in LATER:
                 _remember(gid, None)
+                _failed(gid, None, "")
                 res["later"].append(gid)
                 continue
             _failed(gid, item, e.ar)
@@ -129,6 +134,18 @@ def _remember(gid: str, key: str | None) -> None:
         else:
             tried[gid] = key
         settings.update(auto_tried=tried)
+
+
+def _begin(gid: str, key: str, item: dict) -> None:
+    """One write: this version is tried (never again), and «انقطع» stands until the attempt ends (a crash in the
+    middle leaves it: the next start puts the old version back, and the page says what happened)."""
+    with settings._LOCK:
+        s = settings.load()
+        tried = dict(s["auto_tried"]) if isinstance(s["auto_tried"], dict) else {}
+        failed = dict(s["auto_failed"]) if isinstance(s["auto_failed"], dict) else {}
+        tried[gid] = key
+        failed[gid] = {"version": item["version"], "message_ar": INTERRUPTED_AR, "date": time.strftime("%Y-%m-%d")}
+        settings.update(auto_tried=tried, auto_failed=failed)
 
 
 def _failed(gid: str, item: dict | None, ar: str) -> None:

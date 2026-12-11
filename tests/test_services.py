@@ -259,6 +259,19 @@ class AutoUpdate(LibCase):
         self.assertEqual(autoupdate.due([g]), [], "a manual «حدّث» shows the warning first; the automatic one must not write over it")
         self.assertEqual(self.run_auto(), {"updated": [], "failed": [], "later": []})
 
+    def test_a_crash_in_the_middle_is_told_and_not_lost(self):
+        with mock.patch.object(installer, "update", side_effect=KeyboardInterrupt):      # the power goes mid-update
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_auto()
+        f = autoupdate.failures(catalog.load()["games"])
+        self.assertEqual(list(f), ["fake-game"])
+        self.assertIn("انقطع", f["fake-game"]["message_ar"])
+        self.assertEqual(self.run_auto()["updated"], [], "this version is still tried once only")
+        self.games[0] = self.entry("fake-game", APPID, "100", "pkg3.zip", V2, version="2.1")   # a newer release
+        self.write_catalog()
+        self.assertEqual([x["version"] for x in self.run_auto()["updated"]], ["2.1"])
+        self.assertEqual(settings.load()["auto_failed"], {}, "a success clears it")
+
 
 
 def appdetails(appid: str, langs_html: str | None, success: bool = True) -> bytes:
