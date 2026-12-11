@@ -295,7 +295,8 @@ class ArabicStatus(LibCase):
             self.assertFalse(langs.work(sleep=lambda s: None))
             self.assertEqual(f.call_count, 1)
             self.assertEqual(langs.pending(), 0)                                   # the queue is dropped
-            self.status()
+            r = self.status()
+            self.assertEqual((r["pending"], r["later"]), (0, True))               # the page stops asking
             self.assertFalse(langs.work(sleep=lambda s: None))                    # still paused: nothing sent
             self.assertEqual(f.call_count, 1)
 
@@ -305,7 +306,9 @@ class ArabicStatus(LibCase):
             while langs.work(sleep=lambda s: None):
                 pass
         self.assertEqual(langs.known([APPID2, "999000333"]), {})
-        self.assertEqual(self.status()["pending"], 2)
+        r = self.status()
+        self.assertEqual((r["pending"], r["later"]), (0, True))                   # not asked again at once
+        self.assertEqual(langs.request([APPID2], now=time.time() + langs.RETRY_S + 1), 1)   # but later, yes
 
     def test_hourly_cap(self):
         with mock.patch.object(langs, "MAX_PER_HOUR", 1), \
@@ -313,7 +316,9 @@ class ArabicStatus(LibCase):
             self.status()
             while langs.work(sleep=lambda s: None):
                 pass
-        self.assertEqual(len(langs.known([APPID2, "999000333"])), 1)
+            self.assertEqual(len(langs.known([APPID2, "999000333"])), 1)
+            r = self.status()
+            self.assertEqual((r["pending"], r["later"]), (0, True))
 
 
 def png_pixels(png: bytes) -> tuple[int, int, bytes]:
@@ -399,13 +404,8 @@ class ExeIcon(LibCase):
         self.make_game(APPID2, "OtherGame", "7")
         icon = exeicon._png(1, 1, b"\x01\x02\x03\xff")
         with mock.patch.object(exeicon, "read_icon_resource", return_value=icon), \
-                mock.patch.object(covers, "get", return_value=None) as cg:
-            self.assertEqual(server.cover_for(f"steam-{APPID2}"), (icon, "image/png"))
-            self.assertEqual(cg.call_args[0][0]["appid"], APPID2)                    # Steam's header first
-            settings.update(lang_lookup=False)
-            cg.reset_mock()
-            server.cover_for(f"steam-{APPID2}")
-            cg.assert_not_called()                                                   # opted out: no Steam request
+                mock.patch.object(covers, "get", side_effect=AssertionError("a request to Steam")):
+            self.assertEqual(server.cover_for(f"steam-{APPID2}"), (icon, "image/png"))   # its exe icon only
         with self.assertRaises(LibraryError):
             server.cover_for("steam-1")
 
@@ -467,6 +467,19 @@ class WindowPlace(LibCase):
 
 
 class FolderPicker(LibCase):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(window, "hwnd", return_value=4242)                     # never a real window lookup
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_no_app_window_uses_the_older_dialog(self):
+        with mock.patch.object(window, "hwnd", return_value=None), \
+                mock.patch.object(picker, "_show", side_effect=AssertionError("an unowned modern dialog")), \
+                mock.patch.object(server, "_pick_folder_ps", return_value="") as old:
+            self.assertEqual(server.pick_folder("x"), "")
+        old.assert_called_once_with("x")
+
     def test_modern_dialog_with_the_window_as_owner(self):
         with mock.patch.object(picker, "_show", return_value=str(self.game_dir)) as show, \
                 mock.patch.object(window, "hwnd", return_value=4242), \

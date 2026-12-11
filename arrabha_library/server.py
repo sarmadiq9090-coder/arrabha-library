@@ -191,8 +191,11 @@ def pick_folder(title: str) -> str:
     """The folder dialog, '' when cancelled. The modern Windows dialog owned by the app window (picker.py); when it
     cannot be shown at all, the older one through PowerShell. The callers check the folder as before."""
     from . import picker, window
+    owner = window.hwnd()
+    if not owner:              # no app window to own it (default browser, demo): the older dialog is always on top
+        return _pick_folder_ps(title)
     try:
-        return picker.pick_folder(title, window.hwnd())
+        return picker.pick_folder(title, owner)
     except picker.PickerBusy:
         raise LibraryError("نافذة اختيار المجلد مفتوحة الآن. اختر المجلد منها أو أغلقها أولاً.", "picker_open")
     except Exception as e:  # noqa: BLE001 - any failure of the new dialog: the old one still works
@@ -430,8 +433,9 @@ def update_all(games: list[dict]) -> dict:
 
 def cover_for(key: str) -> tuple[bytes, str] | None:
     """/api/cover/<key>: a catalog entry's picture (covers.py), else the icon of its exe when the game is on this PC;
-    for a game outside the catalog («حالة العربية»: ``steam-<appid>``, ``epic-…``, ``gog-…``) Steam's header (only while
-    ``lang_lookup`` allows asking Steam about games outside the catalog), else its exe icon."""
+    for a game outside the catalog («حالة العربية»: ``steam-<appid>``, ``epic-…``, ``gog-…``) only its exe icon, read
+    on this PC (no request to Steam about a game the catalog does not list: those go through langs.py's limits)."""
+    g: dict | None
     try:
         g = STATE.game(key)
     except LibraryError:
@@ -445,10 +449,6 @@ def cover_for(key: str) -> tuple[bytes, str] | None:
     x = mygames.find(key)
     if x is None:
         raise LibraryError("لم نجد هذه اللعبة في الفهرس. حدّث الصفحة.", "unknown_game")
-    if x["store"] == "steam" and settings.load()["lang_lookup"] is not False:
-        got = covers.get({"id": key, "store": "steam", "appid": x["appid"]})
-        if got:
-            return got
     return exeicon.cover(key, Path(x["dir"]))
 
 

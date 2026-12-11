@@ -229,9 +229,9 @@ def cover(key: str, game_dir: Path, detect=()) -> tuple[bytes, str] | None:
             if meta.get("sig") == sig:
                 if not meta.get("ok"):
                     return None
-                data = png_p.read_bytes()
-                if data[:8] == PNG_MAGIC:
-                    return data, "image/png"
+                kept = png_p.read_bytes()
+                if kept[:8] == PNG_MAGIC:
+                    return kept, "image/png"
         except (OSError, ValueError, AttributeError):
             pass
     data = icon_png(exe)

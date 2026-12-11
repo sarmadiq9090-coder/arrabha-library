@@ -119,7 +119,8 @@ def arabic_status(catalog_games: list[dict]) -> dict:
     {key, name, store, appid, arabic: ours|official|none|unknown, audio: bool|None, id, cover}. ``ours`` = a catalog
     entry (``id``); ``official`` = the Steam store lists Arabic (``audio`` True when with full audio; the store does not
     separate interface text from subtitles); ``none`` = the store does not list it («اطلب تعريبها» with ``name``);
-    ``unknown`` = not a Steam game, not on the store, or not asked yet (``pending`` > 0: ask again in a few seconds).
+    ``unknown`` = not a Steam game, not on the store, or not asked yet (``pending`` > 0: ask again in a few seconds;
+    ``later`` True: some could not be asked now (offline, the store asked us to wait, the hourly cap): try in a while).
     Starts the store lookups (langs.py) for the unknown Steam games unless ``lang_lookup`` is off."""
     lookup = settings.load()["lang_lookup"] is not False
     rows: list[dict[str, Any]] = []
@@ -157,5 +158,6 @@ def arabic_status(catalog_games: list[dict]) -> dict:
     order = {"none": 0, "unknown": 1, "official": 2, "ours": 3}
     rows.sort(key=lambda r: (order[r["arabic"]], r["name"].casefold()))
     pending = langs.request(ask) if lookup and ask else (langs.pending() if lookup else 0)
-    return {"ok": True, "lookup": lookup, "pending": pending, "games": rows,
+    later = bool(lookup and ask and pending < len(ask))
+    return {"ok": True, "lookup": lookup, "pending": pending, "later": later, "games": rows,
             "counts": {k: sum(1 for r in rows if r["arabic"] == k) for k in order}}

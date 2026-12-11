@@ -77,7 +77,7 @@ from subtitles). One appid per request and nothing else (no account, no cookie),
 request at a time at least 1.5 s apart, at most 60 an hour, a 30-minute pause after HTTP 429/403; answers are kept
 7 days in `steam-lang.json` (the list works offline from them). Off with the setting «اسأل متجر Steam هل في ألعابي
 عربية رسمية» (`lang_lookup`). Epic / GOG games are "unknown". Covers of games outside the catalog
-(`/api/cover/steam-<appid>`) use the same Steam image rules as catalog covers.
+(`/api/cover/steam-<appid>`, `epic-…`, `gog-…`) are only their exe icon, read on this PC: no request.
 `api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
 is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
 
