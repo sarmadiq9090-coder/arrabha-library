@@ -3,7 +3,15 @@
 ## بالعربية
 
 برنامج صغير لويندوز يعرض تعريبات الألعاب المنشورة في فهرس fastkiwi.app، ويجد ألعابك في Steam (أو المجلد الذي
-تحدّده)، ويثبّت التعريب بأمان ويزيله متى شئت:
+تحدّده)، ويثبّت التعريب بأمان ويزيله متى شئت.
+
+نافذته نافذة برنامج لا صفحة ويب: شريط جانبي فيه «ألعابي» و«كل التعريبات» و«لها تحديث» و«قريباً» و«العربية في ألعابي»
+و«ما الجديد»، وفي أسفله العملية الجارية و«عندي مشكلة» و«المزيد» و«الإعدادات». الألعاب صفوف قصيرة (صورة واسم وحالة واحدة
+وزر واحد) أو أغلفة كبيرة، ومعها بحث (Ctrl+K) وترتيب وتصفية. اختيار لعبة يفتح تفاصيلها في لوحة جانبية: «العب» الأخضر أولاً
+بعد التثبيت وبقية الأوامر تحت «المزيد»، وصورة قبل التعريب وبعده بفاصل يُسحب. للبرنامج قائمة زر أيمن خاصة به واختصارات
+(اضغط ? لقائمتها)، وF5 يحدّث الفهرس. وفي النافذة الضيقة يصير الشريط أيقونات وتغطي التفاصيل القائمة.
+
+![ألعابي وتفاصيل لعبة مثبّتة](docs/shots/main-light.png)
 
 * يُنزَّل ملف التعريب من GitHub أو fastkiwi.app فقط، ويُتحقق من بصمته (sha256) قبل أي تغيير.
 * قبل الكتابة نحفظ نسخة احتياطية من كل ملف سيُستبدل، ونكتب سجلّاً بكل ما نفعله؛ وإن انقطع التثبيت أرجعنا اللعبة
@@ -21,7 +29,7 @@
 * يخبرك إن أعاد Steam ملفات لعبة إلى الإنجليزية، ويكتشف نسخ Game Pass ومتجر مايكروسوفت ويشرح لماذا لا يُثبَّت
   عليها التعريب. وفيه صفحة «مساعدة» وشاشة «مساحة التخزين».
 * «اطلب تعريب لعبة» يفتح صفحة الطلبات في موقعنا والاسم مكتوب (بلا حساب)، و«الأكثر طلباً» و«شكراً للمعرّبين».
-* تقييم التعريب بالنجوم وسبب واحد: «قيّم هذا التعريب» يفتح صفحة التقييم في موقعنا، والبطاقة تعرض تقييم اللاعبين (مجهول وتقريبي).
+* تقييم التعريب بالنجوم وسبب واحد: «قيّم هذا التعريب» يفتح صفحة التقييم في موقعنا، والتفاصيل تعرض تقييم اللاعبين (مجهول وتقريبي).
 * «أخبرني حين يصير معرّباً»، وزر «افتحه في مكتبة عرّبها» في صفحات الموقع (`arrabha://game/<id>`)، و«انقل تعريباتي
   إلى جهاز آخر»، وإعادة التعريب تلقائياً إن أرجعه Steam (اختياري)، وتحديثات أصغر تنزّل التغييرات فقط.
 * للمعرّبين: [docs/translators.md](docs/translators.md) وأداتا `make_translation.py` و`make_patch.py`.
@@ -35,12 +43,19 @@ games via Steam (`HKCU\Software\Valve\Steam` → `libraryfolders.vdf` → `appma
 user picks, and installs / removes them reversibly (verified download, backups, an fsync'd journal, rollback of an
 interrupted install at the next start). Catalog format: [docs/catalog.md](docs/catalog.md).
 
+The window is a program's frame, not a web page: a side bar of pages (my games, all translations, updates, upcoming,
+Arabic status of every game, what's new; the running job, «عندي مشكلة», «المزيد» and settings at its foot), short
+rows or large covers with search (Ctrl+K), sort and filter, and the chosen game's details in a side panel (a green
+«العب» first once installed, every other action under «المزيد», a draggable before / after picture). Its own
+right-click menu and keyboard shortcuts (listed with ?), F5 reloads the data, no browser zoom or menus; a narrow
+window collapses the side bar to icons. Screenshots (fake data from `tools/demo_server.py`) in `docs/shots/`.
+
 ```
 python -m arrabha_library                 # server on 127.0.0.1 + an Edge --app window (own profile)
 python -m arrabha_library --no-browser --port 8765
 python -m arrabha_library --restore-all [result.json]    # remove every installed translation (uninstaller step)
 python -m pytest -q tests                 # or: python -m unittest discover -s tests
-python tools/demo_server.py <new-folder> [--slow] [--no-games --installed ""] [--app-update] [--many 1000]   # the UI on fake data only
+python tools/demo_server.py <new-folder> [--slow] [--no-games --installed ""] [--app-update] [--many 1000] [--update-available ID [--auto-failed]] [--hold-job]   # the UI on fake data only
 python tools/build_installer.py [--iss-only]             # Inno Setup per-user installer (needs ISCC.exe)
 python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]   # fail on any entry the app would skip, a bad zip, sha256/size or removal list
 python tools/winget_manifest.py --url <asset URL> --installer <exe>   # winget manifests (docs/distribution.md)
