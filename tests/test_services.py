@@ -442,7 +442,7 @@ class WindowPlace(LibCase):
     def test_small_screen(self):
         self.assertEqual(launcher.first_geometry((0, 0, 1000, 700)),
                          ["--window-size=940,658", "--window-position=30,21"])
-        self.assertEqual(launcher.first_geometry((0, 0, 0, 0))[0].split("=")[0], "--window-size")
+        self.assertEqual(launcher.first_geometry((0, 0, 0, 0)), ["--window-size=1180,820"])
 
     def test_second_launch_shows_the_localhost_window_and_prints_127(self):
         launcher.info_file().write_text(json.dumps({"url": "http://127.0.0.1:5123/", "token": "tok"}), encoding="utf-8")

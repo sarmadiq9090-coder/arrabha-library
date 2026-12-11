@@ -87,7 +87,7 @@ def first_geometry(area: tuple[int, int, int, int] | None = None) -> list[str]:
     """--window-size / --window-position for the very first window: 1180x820 (smaller on a small screen), centred."""
     area = area or work_area()
     w, h = WINDOW_W, WINDOW_H
-    if not area:
+    if not area or area[2] - area[0] < 640 or area[3] - area[1] < 480:      # unknown or implausible: size only
         return [f"--window-size={w},{h}"]
     left, top, right, bottom = area
     w, h = min(w, int((right - left) * 0.94)), min(h, int((bottom - top) * 0.94))
