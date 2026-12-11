@@ -287,6 +287,72 @@ def parse(data, origin: str = "url", base_dir: Path | None = None,
     return games, skipped
 
 
+MAX_UPCOMING = 200
+_EXPECTED = re.compile(r"^\d{4}-\d{2}(-\d{2})?$")
+
+
+def validate_upcoming(u) -> tuple[dict | None, str]:
+    """(clean «قريباً» item, '') or (None, English reason). An announcement only: no download, nothing to install, so
+    only the fields below are kept (whatever else an item carries is dropped, never passed to the page)."""
+    if not isinstance(u, dict):
+        return None, "not an object"
+    uid = u.get("id")
+    if not isinstance(uid, str) or not _ID.match(uid):
+        return None, "bad id"
+    for k in ("name_ar", "name_en"):
+        if not _str(u.get(k), 200):
+            return None, f"bad {k}"
+    store = u.get("store")
+    if store not in STORES:
+        return None, "store must be one of " + "/".join(STORES)
+    appid = str(u.get("appid", "") or "")
+    if (store == "steam" or appid) and (not _DIGITS.match(appid) or len(appid) > 10):
+        return None, "bad appid"
+    note = u.get("note_ar", "")
+    if not isinstance(note, str) or len(note) > 1000:
+        return None, "bad note_ar"
+    exp = u.get("expected", "")
+    if exp and not (isinstance(exp, str) and _EXPECTED.match(exp)):
+        return None, "expected must be YYYY-MM or YYYY-MM-DD"
+    ep = u.get("epic_app", "")
+    if ep and not (isinstance(ep, str) and _EPIC.match(ep)):
+        return None, "bad epic_app"
+    gog = str(u.get("gog_id", "") or "")
+    if gog and not (_DIGITS.match(gog) and len(gog) <= 20):
+        return None, "bad gog_id"
+    return {"id": uid, "name_ar": u["name_ar"].strip(), "name_en": u["name_en"].strip(), "store": store,
+            "appid": appid, "note_ar": note.strip(), "expected": exp or "", "epic_app": ep or "", "gog_id": gog}, ""
+
+
+def parse_upcoming(data, game_ids=()) -> tuple[list[dict], list[dict]]:
+    """The optional top-level ``upcoming`` list («قريباً»): (valid items, skipped [{index, id, reason}]). Never raises:
+    a bad list only loses the announcements, never the catalog. An id that is already a real entry is dropped (it has
+    arrived). Apps up to 1.2.1 ignore the key (``parse`` reads only ``games``)."""
+    raw = data.get("upcoming") if isinstance(data, dict) else None
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        log.warning("catalog upcoming ignored: not a list")
+        return [], [{"index": -1, "id": "", "reason": "upcoming must be a list"}]
+    have, out, skipped = set(game_ids), [], []
+    for i, u in enumerate(raw[:MAX_UPCOMING]):
+        e, why = validate_upcoming(u)
+        if e and e["id"] in {x["id"] for x in out}:
+            e, why = None, "duplicate id"
+        if e is None:
+            uid = u.get("id") if isinstance(u, dict) else None
+            log.warning("catalog upcoming %s (%s) skipped: %s", i, uid, why)
+            skipped.append({"index": i, "id": uid if isinstance(uid, str) else "", "reason": why})
+            continue
+        if e["id"] not in have:
+            out.append(e)
+    return out, skipped
+
+
+def _upcoming(data, games: list[dict]) -> list[dict]:
+    return parse_upcoming(data, [g["id"] for g in games])[0]
+
+
 def skipped_note_ar(skipped: list[dict]) -> str:
     """The plain Arabic line for entries skipped because of their signature ('' when none was)."""
     reasons = {s.get("reason") for s in skipped or []}
@@ -635,13 +701,13 @@ def load(src: str | None = None) -> dict:
     except Exception:  # noqa: BLE001 - a surprise becomes the plain "unavailable" state
         log.exception("catalog load failed")
         return {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": UNAVAILABLE_AR,
-                "source": src, "library": None}
+                "source": src, "library": None, "upcoming": []}
 
 
 def _load(src: str) -> dict:
     res: dict[str, Any] = {"games": [], "skipped": [], "origin": "", "updated": "", "warning_ar": "", "error_ar": "",
            "source": src,
-           "library": None}
+           "library": None, "upcoming": []}
     if src.lower().startswith(("https://", "http://")):
         try:
             raw, sig = _fetch(src)
@@ -650,7 +716,7 @@ def _load(src: str) -> dict:
             now = time.strftime("%Y-%m-%d %H:%M")
             _write_cache(src, raw, sig, now)
             res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION),
-                       report_base=_top_report(data), warning_ar=skipped_note_ar(skipped))
+                       report_base=_top_report(data), warning_ar=skipped_note_ar(skipped), upcoming=_upcoming(data, games))
             return res
         except LibraryError as e:
             log.warning("catalog fetch failed: %s", e)
@@ -659,7 +725,7 @@ def _load(src: str) -> dict:
             c, data = _read_cache()
             games, skipped = parse(data, "cache")
             res.update(games=games, skipped=skipped, origin="cache", updated=str(c.get("fetched_at", "")),
-                       library=library_notice(data, VERSION),
+                       library=library_notice(data, VERSION), upcoming=_upcoming(data, games),
                        warning_ar=f"{why} نعرض آخر نسخة محفوظة من الفهرس. {skipped_note_ar(skipped)}".strip())
         except (OSError, ValueError, KeyError, TypeError, LibraryError) as e:
             if isinstance(e, LibraryError) and e.code == "signature":
@@ -677,7 +743,7 @@ def _load(src: str) -> dict:
         data = _decode(raw)
         games, skipped = parse(data, "file", p.parent)
         res.update(games=games, skipped=skipped, origin="file", library=library_notice(data, VERSION),
-                   warning_ar=skipped_note_ar(skipped),
+                   warning_ar=skipped_note_ar(skipped), upcoming=_upcoming(data, games),
                    updated=time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)))
     except OSError:
         res["error_ar"] = UNAVAILABLE_AR
@@ -700,7 +766,7 @@ def load_cached(src: str | None = None) -> dict | None:
         return None
     return {"games": games, "skipped": skipped, "origin": "cache", "updated": str(c.get("fetched_at", "")),
             "warning_ar": skipped_note_ar(skipped), "error_ar": "", "source": src, "library": library_notice(data, VERSION),
-            "stale": True}
+            "stale": True, "upcoming": _upcoming(data, games)}
 
 
 def matches(game: dict, q: str) -> bool:

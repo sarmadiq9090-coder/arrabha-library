@@ -259,6 +259,7 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
     return {"version": VERSION, "query": q,
             "catalog": {k: cat.get(k) for k in ("origin", "updated", "warning_ar", "error_ar", "library", "stale")},
             "skipped": len(cat.get("skipped", [])),
+            "upcoming_n": len(cat.get("upcoming") or []),     # «قريباً»: the list itself is /api/upcoming
             "blocked_ar": installer.CORRUPT_AR.format(files="، ".join(bad)) if bad else "",
             "recovered": STATE.recovered,
             "request_url": catalog.REQUEST_URL,
@@ -407,6 +408,32 @@ def update_all(games: list[dict]) -> dict:
             results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {e.ar}"})
             return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
     return {"ok": True, "stopped": False, "results": results, "skipped": skipped}
+
+
+def upcoming_view() -> list[dict]:
+    """The catalog's «قريباً» items for the page, each with ``owned`` (the game is on this PC: Steam appmanifest, Epic
+    / GOG install; read only) and ``followed`` («أخبرني حين تجهز»)."""
+    from . import steam, stores
+    out = []
+    for u in STATE.catalog().get("upcoming") or []:
+        owned = False
+        try:
+            if u["store"] == "steam" and u["appid"]:
+                owned = steam.find_game(u["appid"]) is not None
+            elif u["store"] in ("epic", "gog"):
+                owned = stores.find(u) is not None
+        except OSError:
+            owned = False
+        out.append({**u, "owned": owned, "followed": popular.is_followed(u)})
+    out.sort(key=lambda x: (not x["owned"], x["expected"] or "9999", x["name_en"].lower()))
+    return out
+
+
+def _upcoming_item(uid: str) -> dict:
+    for u in STATE.catalog().get("upcoming") or []:
+        if u["id"] == uid:
+            return u
+    raise LibraryError("لم نجد هذه اللعبة في قائمة «قريباً». حدّث الصفحة.", "unknown_upcoming")
 
 
 def _job(kind: str, gid: str, fn) -> dict:
@@ -582,7 +609,12 @@ def api_post(path: str, body: dict) -> dict:
         ids = transfer.parse(str(body.get("text") or ""))
         return {"ok": True, **transfer.plan(ids, STATE.catalog()["games"], installer.status)}
     if path == "/api/follow":                           # «أخبرني حين يصير معرّباً»: kept on this PC, nothing sent
+        if "upcoming" in body:                          # «أخبرني حين تجهز» on a «قريباً» item: followed by its id
+            return {"ok": True, **popular.follow_upcoming(_upcoming_item(str(body.get("upcoming", ""))),
+                                                          body.get("on") is True)}
         return {"ok": True, "followed": popular.follow(str(body.get("name", "")), body.get("on") is True)}
+    if path == "/api/upcoming":                         # «قريباً»: announced, nothing to download yet
+        return {"ok": True, "upcoming": upcoming_view()}
     if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification
         j = jobs.JOBS.get(int(body.get("job", 0) or 0))
         if j is None or j.state == "running" or getattr(j, "notified", False):

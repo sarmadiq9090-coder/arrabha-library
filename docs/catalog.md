@@ -13,6 +13,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
 | `library` (top) | object | no | (`signatures` allowed, see "Publisher signatures") `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
+| `upcoming` (top) | array | no | «قريباً»: up to 200 announced translations, NOTHING to download (see "Upcoming") |
 | `keys` (top) | array | no | at most 4 next-key statements `{"type": "next-key", "next": <base64 key>, "next_id": <16 hex>, "date", "signatures"}` (see "Publisher signatures") |
 | `signatures` | array | no | on an entry and on `library`: the publisher's Ed25519 signatures (see "Publisher signatures"). Ignored while the app embeds no publisher key. |
 | `id` | string | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique (it names the backup folder) |
@@ -48,6 +49,18 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `changes_ar` | array | no | up to 20 short strings (≤ 300 chars): what changed in this translation `version`. Shown before «حدّث» and in the game's status window. |
 | `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
+
+### Upcoming («قريباً»)
+
+`"upcoming": [{"id", "name_ar", "name_en", "store", "appid", "note_ar", "expected", "epic_app", "gog_id"}]`: games
+being translated now. `id`, `name_ar`, `name_en`, `store` follow the entry rules (`appid` required for `steam`);
+`note_ar` ≤ 1000 chars, `expected` `YYYY-MM` or `YYYY-MM-DD` (both optional); `epic_app` / `gog_id` only to tell
+whether the player owns the game. Any other key is ignored (an item never carries a download). Give the item the SAME
+`id` the published entry will have: an id that is already an entry in `games` is dropped from «قريباً», and the
+players who pressed «أخبرني حين تجهز» are told once (the in-app banner, and the daily start-with-Windows check's
+notification). A bad item is skipped (and logged); a bad `upcoming` never affects `games`. Apps up to 1.2.1 ignore
+the key (an unknown top-level key is never an error), so it can be published at any time. `tools/check_catalog.py` fails
+on an item the app would skip.
 
 ### Allowed hosts
 

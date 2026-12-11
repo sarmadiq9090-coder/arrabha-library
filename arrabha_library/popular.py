@@ -137,22 +137,59 @@ def follow(name: str, on: bool) -> list[str]:
     return cur
 
 
+def followed_ids() -> list[str]:
+    """The «قريباً» items followed by id (catalog.parse_upcoming): told about once an entry with that id appears."""
+    v = settings.load()["followed_ids"]
+    return [x for x in v if isinstance(x, str) and catalog._ID.match(x)] if isinstance(v, list) else []
+
+
+def follow_upcoming(item: dict, on: bool) -> dict:
+    """«أخبرني حين تجهز» on a «قريباً» item: the same follow as a requested game, by its id (the published entry keeps
+    the id) and so also found when it is published under another name. Turning it off forgets its names too."""
+    with settings._LOCK:
+        ids = [x for x in followed_ids() if x != item["id"]]
+        names = followed()
+        if on:
+            if len(ids) >= MAX_FOLLOWED:
+                raise LibraryError(f"تتابع {MAX_FOLLOWED} لعبة الآن، وهذا الحد. ألغِ متابعة لعبة أولاً.", "too_many")
+            ids.append(item["id"])
+        else:
+            gone = {fold(item.get("name_ar", "")), fold(item.get("name_en", ""))}
+            names = [n for n in names if fold(n) not in gone]
+        settings.update(followed_ids=ids, followed=names)
+    return {"followed": names, "followed_ids": ids}
+
+
+def is_followed(item: dict) -> bool:
+    mine = {fold(n) for n in followed()}
+    return item["id"] in followed_ids() or bool({fold(item.get("name_ar", "")), fold(item.get("name_en", ""))} & mine)
+
+
 def arrived(games: list[dict]) -> list[dict]:
-    """The followed games now in the catalog: [{id, name_ar, kind: followed, version}]; each is said once (it stops
-    being followed here)."""
+    """The followed games now in the catalog (by name, or by the id of a followed «قريباً» item):
+    [{id, name_ar, kind: followed, version}]; each is said once (it stops being followed here)."""
     if not games:
         return []
     have = _names(games)
+    by_id = {g["id"]: g for g in games}
     with settings._LOCK:
-        out, keep = [], []
+        out, keep, keep_ids = [], [], []
+        for gid in followed_ids():
+            g = by_id.get(gid)
+            if g is None:
+                keep_ids.append(gid)
+            else:
+                out.append({"id": g["id"], "name_ar": g["name_ar"], "kind": "followed", "version": g.get("version", "")})
+        said = {x["id"] for x in out}
         for n in followed():
             g = have.get(fold(n))
             if g is None:
                 keep.append(n)
-            else:
+            elif g["id"] not in said:
+                said.add(g["id"])
                 out.append({"id": g["id"], "name_ar": g["name_ar"], "kind": "followed", "version": g.get("version", "")})
         if out:
-            settings.update(followed=keep)
+            settings.update(followed=keep, followed_ids=keep_ids)
     return out
 
 

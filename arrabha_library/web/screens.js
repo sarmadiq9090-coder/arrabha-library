@@ -309,6 +309,36 @@ function followButton(name, on) {
   return b;
 }
 
+/* ---------------------------------------------------------------- «قريباً» (the catalog's announced translations) */
+async function upcomingDialog() {
+  const r = await api("/api/upcoming", {});
+  if (!r.upcoming) { okOrToast(r); return; }
+  const body = [el("p", {text: "تعريبات نعمل عليها الآن. اضغط «أخبرني حين تجهز» ونخبرك حين تُنشر."})];
+  if (!r.upcoming.length) body.push(el("p", {class: "soft", text: "لا توجد تعريبات معلنة الآن."}));
+  const ul = el("ul", {class: "store-list"});
+  for (const x of r.upcoming) {
+    const info = el("div", {}, el("strong", {text: x.name_ar}), el("small", {class: "soft", dir: "auto", text: x.name_en}));
+    if (x.owned) info.append(el("small", {class: "soft", text: "اللعبة على حاسوبك"}));
+    if (x.expected) info.append(el("small", {class: "soft"}, document.createTextNode("الموعد المتوقع: "), el("bdi", {dir: "ltr", text: x.expected})));
+    if (x.note_ar) info.append(el("small", {class: "soft", text: x.note_ar}));
+    const b = el("button", {type: "button", class: "ghost follow", "aria-label": "أخبرني حين يجهز تعريب " + x.name_ar});
+    const show = (v) => { b.setAttribute("aria-pressed", String(v)); b.replaceChildren(icon(v ? "ok" : "bell"),
+      document.createTextNode(v ? " سنخبرك" : " أخبرني حين تجهز")); };
+    show(!!x.followed);
+    b.addEventListener("click", async () => {
+      const v = b.getAttribute("aria-pressed") !== "true";
+      const y = await api("/api/follow", {upcoming: x.id, on: v});
+      if (!y.ok) { okOrToast(y); return; }
+      show(v);
+      toast(v ? "سنخبرك حين يُنشر تعريب " + x.name_ar + "." : "ألغينا المتابعة.");
+    });
+    ul.append(el("li", {}, info, b));
+  }
+  if (r.upcoming.length) body.push(ul);
+  dialog("قريباً", body, [{text: "إغلاق", value: true, cls: "primary"}]);
+}
+$("upcoming").addEventListener("click", () => upcomingDialog());
+
 /* ---------------------------------------------------------------- «شكراً للمعرّبين» (from the catalog) */
 function thanksDialog() {
   const by = new Map();
