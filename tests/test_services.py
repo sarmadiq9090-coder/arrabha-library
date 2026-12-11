@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -19,10 +20,14 @@ from arrabha_library import (
     installer,
     jobs,
     langs,
+    launcher,
     news,
+    picker,
     popular,
     server,
     settings,
+    taskbar,
+    window,
 )
 from arrabha_library.common import LibraryError
 from fixtures import APPID, APPID2, NOT_RUNNING, V1, V2, LibCase
@@ -409,3 +414,169 @@ class ExeIcon(LibCase):
         png = exeicon.icon_png(Path(sys.executable))                                  # python.exe: never a game
         self.assertIsNotNone(png)
         self.assertEqual(png[:8], exeicon.PNG_MAGIC)
+
+
+class WindowPlace(LibCase):
+    def prefs(self, placement):
+        d = launcher.profile_dir() / "Default"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "Preferences").write_text(json.dumps({"browser": {"app_window_placement": placement}}), encoding="utf-8")
+
+    def test_localhost_for_the_window_only(self):
+        self.assertEqual(launcher.window_url("http://127.0.0.1:5123/"), "http://localhost:5123/")
+
+    def test_size_only_until_edge_keeps_a_place(self):
+        with mock.patch.object(launcher, "work_area", return_value=(0, 0, 1920, 1040)):
+            args = launcher.edge_args("msedge.exe", "http://localhost:1/#t=x")
+            self.assertIn("--window-size=1180,820", args)                            # first run
+            self.assertIn("--window-position=370,110", args)                         # centred in the work area
+            self.prefs({"127": {"0": {}}})                                           # what 1.2.1 left: not ours now
+            self.assertIn("--window-size=1180,820", launcher.edge_args("msedge.exe", "http://localhost:1/"))
+            self.prefs({"localhost_/": {"left": 1, "top": 2, "right": 900, "bottom": 700, "maximized": True}})
+            args = launcher.edge_args("msedge.exe", "http://localhost:1/")
+        self.assertFalse([a for a in args if a.startswith("--window-")], args)       # Edge restores it itself
+        self.assertIn("--disable-background-timer-throttling", args)
+        (launcher.profile_dir() / "Default" / "Preferences").write_text("{broken", encoding="utf-8")
+        self.assertFalse(launcher.placement_saved())
+
+    def test_small_screen(self):
+        self.assertEqual(launcher.first_geometry((0, 0, 1000, 700)),
+                         ["--window-size=940,658", "--window-position=30,21"])
+        self.assertEqual(launcher.first_geometry((0, 0, 0, 0))[0].split("=")[0], "--window-size")
+
+    def test_second_launch_shows_the_localhost_window_and_prints_127(self):
+        launcher.info_file().write_text(json.dumps({"url": "http://127.0.0.1:5123/", "token": "tok"}), encoding="utf-8")
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = b'{"app": "arrabha-library"}'
+        opener = mock.MagicMock()
+        opener.open.return_value = resp
+        with mock.patch.object(launcher.urllib.request, "build_opener", return_value=opener):
+            self.assertEqual(launcher.running_url(), "http://localhost:5123/#t=tok")
+        self.assertTrue(opener.open.call_args[0][0].full_url.startswith("http://127.0.0.1:5123/"))
+
+    def test_server_accepts_localhost_host_and_origin(self):
+        h = server.Handler.__new__(server.Handler)
+        h.server = mock.MagicMock(server_address=("127.0.0.1", 5123))
+        h.command = "POST"
+        for host, origin, ok in (("localhost:5123", "http://localhost:5123", True),
+                                 ("127.0.0.1:5123", "http://127.0.0.1:5123", True),
+                                 ("localhost:5123", "http://localhost:9999", False),
+                                 ("evil.test:5123", None, False)):
+            h.headers = {"Host": host, **({"Origin": origin} if origin else {})}
+            self.assertEqual(h._host_ok(), ok, (host, origin))
+
+
+class FolderPicker(LibCase):
+    def test_modern_dialog_with_the_window_as_owner(self):
+        with mock.patch.object(picker, "_show", return_value=str(self.game_dir)) as show, \
+                mock.patch.object(window, "hwnd", return_value=4242), \
+                mock.patch.object(server, "_pick_folder_ps", side_effect=AssertionError("old dialog")):
+            self.assertEqual(server.pick_folder("اختر مجلد اللعبة"), str(self.game_dir))
+        self.assertEqual(show.call_args[0], ("اختر مجلد اللعبة", 4242))
+
+    def test_cancel_is_not_a_failure(self):
+        with mock.patch.object(picker, "_show", return_value=""), \
+                mock.patch.object(server, "_pick_folder_ps", side_effect=AssertionError("old dialog")):
+            self.assertEqual(server.pick_folder("x"), "")
+            r = server.api_post("/api/choose-folder", {"id": "fake-game"})
+        self.assertEqual((r["ok"], r.get("cancelled")), (False, True))
+
+    def test_failure_falls_back_to_the_older_dialog(self):
+        with mock.patch.object(picker, "_show", side_effect=OSError("no COM")), \
+                mock.patch.object(server, "_pick_folder_ps", return_value=str(self.game_dir)) as old:
+            self.assertEqual(server.pick_folder("x"), str(self.game_dir))
+        old.assert_called_once_with("x")
+
+    def test_result_is_checked_and_one_dialog_at_a_time(self):
+        with mock.patch.object(picker, "_show", return_value=str(self.root / "gone")):
+            self.assertEqual(picker.pick_folder("x", None), "")                      # not a folder (any more)
+        with mock.patch.object(picker, "_show", return_value="relative\\path"):
+            self.assertEqual(picker.pick_folder("x", None), "")
+        self.assertTrue(picker._ONE.acquire(blocking=False))
+        try:
+            with self.assertRaises(LibraryError) as c:
+                server.pick_folder("x")
+            self.assertEqual(c.exception.code, "picker_open")
+        finally:
+            picker._ONE.release()
+
+    def test_set_folder_still_validates_the_choice(self):
+        other = self.root / "not-the-game"
+        other.mkdir()
+        with mock.patch.object(picker, "_show", return_value=str(other)):
+            with self.assertRaises(LibraryError) as c:
+                server.api_post("/api/choose-folder", {"id": "fake-game"})
+        self.assertEqual(c.exception.code, "detect_failed")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows COM")
+    def test_real_com_object_can_be_created(self):
+        import ctypes
+        ole = ctypes.windll.ole32
+        ole.CoInitializeEx(None, 0x2)
+        try:
+            obj = ctypes.c_void_p()
+            hr = ole.CoCreateInstance(window.guid(picker.CLSID_FILE_OPEN), None, 1, window.guid(picker.IID_FILE_OPEN),
+                                      ctypes.byref(obj))
+            self.assertEqual(hr, 0)
+            window.com_call(obj, 2, [])                                               # Release, never Show
+        finally:
+            ole.CoUninitialize()
+
+
+class TaskbarProgress(LibCase):
+    def setUp(self):
+        super().setUp()
+        jobs.JOBS.clear()
+        self.addCleanup(jobs.JOBS.clear)                                          # fake jobs never outlive the test
+
+    def job(self, state="running", step="", got=0, total=0, result=None, ended=0.0):
+        j = jobs.Job("install", "fake-game")
+        j.state, j.step, j.got, j.total, j.result, j.ended = state, step, got, total, result, ended
+        jobs.JOBS[j.id] = j
+        return j
+
+    def test_states(self):
+        self.assertEqual(taskbar.desired(100.0), (taskbar.NONE, 0, 0))                 # idle
+        j = self.job(step="download", got=30, total=120)
+        self.assertEqual(taskbar.desired(100.0), (taskbar.NORMAL, 30, 120))
+        j.step = "install"
+        self.assertEqual(taskbar.desired(100.0)[0], taskbar.INDETERMINATE)
+        j.state, j.result, j.ended = "error", {"ok": False, "code": "sha256"}, 100.0
+        self.assertEqual(taskbar.desired(105.0)[0], taskbar.ERROR)                    # red
+        self.assertEqual(taskbar.desired(100.0 + taskbar.ERROR_HOLD_S + 1)[0], taskbar.NONE)   # then cleared
+        j.result = {"ok": False, "code": "cancelled"}
+        self.assertEqual(taskbar.desired(105.0)[0], taskbar.NONE)                     # a cancel is not a failure
+        self.job(state="done", result={"ok": False, "stopped": True}, ended=100.0)    # «حدّث الكل» stopped
+        self.assertEqual(taskbar.desired(105.0)[0], taskbar.ERROR)
+        self.job(state="running")
+        self.assertEqual(taskbar.desired(105.0)[0], taskbar.INDETERMINATE)            # the next job ends the red
+
+    def test_loop_calls_windows_only_on_change_and_never_raises(self):
+        calls, stop = [], threading.Event()
+
+        class Fake:
+            def show(self, h, flag, done, total):
+                calls.append((h, flag, done, total))
+                if len(calls) >= 3:
+                    stop.set()
+        j = self.job(step="download", got=10, total=100)
+        n = {"i": 0}
+
+        def hwnd():
+            n["i"] += 1
+            if n["i"] == 3:
+                j.got = 50
+            if n["i"] == 6:
+                j.state, j.result, j.ended = "done", {"ok": True}, time.time()
+            if n["i"] > 50:
+                stop.set()
+            return 77
+        taskbar.loop(stop, hwnd, poll_s=0.001, make=Fake)
+        self.assertEqual(calls, [(77, taskbar.NORMAL, 10, 100), (77, taskbar.NORMAL, 50, 100), (77, taskbar.NONE, 0, 0)])
+        boom = mock.MagicMock(side_effect=OSError("no taskbar"))
+        taskbar.loop(threading.Event(), lambda: 77, poll_s=0.001, make=boom)          # returns, logs, no raise
+
+    def test_no_window_no_call(self):
+        stop = threading.Event()
+        threading.Timer(0.05, stop.set).start()
+        taskbar.loop(stop, lambda: None, poll_s=0.001, make=mock.MagicMock(side_effect=AssertionError("called")))

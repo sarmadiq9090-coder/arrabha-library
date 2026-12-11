@@ -188,7 +188,20 @@ def open_external(target: str) -> None:
 
 
 def pick_folder(title: str) -> str:
-    """A native folder dialog (PowerShell FolderBrowserDialog, on top). '' when cancelled."""
+    """The folder dialog, '' when cancelled. The modern Windows dialog owned by the app window (picker.py); when it
+    cannot be shown at all, the older one through PowerShell. The callers check the folder as before."""
+    from . import picker, window
+    try:
+        return picker.pick_folder(title, window.hwnd())
+    except picker.PickerBusy:
+        raise LibraryError("نافذة اختيار المجلد مفتوحة الآن. اختر المجلد منها أو أغلقها أولاً.", "picker_open")
+    except Exception as e:  # noqa: BLE001 - any failure of the new dialog: the old one still works
+        log.info("folder dialog unavailable (%s): the older dialog instead", e)
+    return _pick_folder_ps(title)
+
+
+def _pick_folder_ps(title: str) -> str:
+    """The older folder dialog (PowerShell FolderBrowserDialog, on top). '' when cancelled."""
     ps = ("Add-Type -AssemblyName System.Windows.Forms;"
           "$f=New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
           "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"

@@ -44,10 +44,64 @@ def edge_exe() -> str | None:
     return None
 
 
-def edge_args(edge: str, url: str) -> list[str]:
-    prof = home() / "window" / "edge"
+WINDOW_W, WINDOW_H = 1180, 820
+
+
+def profile_dir() -> Path:
+    return home() / "window" / "edge"
+
+
+def window_url(url: str) -> str:
+    """The window's address: http://localhost:<port>/ (the server still listens on 127.0.0.1 only; Edge maps localhost
+    to the loopback itself). Edge remembers an --app window's size, place and maximised state per HOST, and restores
+    them by itself only for ``localhost`` (verified: never for 127.0.0.1), port included or not, so a new port each run
+    is fine. instance.json, the ping and the printed URL stay on 127.0.0.1 (Python may try ::1 first for localhost)."""
+    return url.replace("://127.0.0.1:", "://localhost:", 1)
+
+
+def placement_saved(prof: Path | None = None) -> bool:
+    """True when Edge already keeps a size and place for our window in its profile (Default/Preferences,
+    browser.app_window_placement["localhost_/"]). An unreadable file counts as no: the first-run size is the safe side."""
+    try:
+        p = json.loads(((prof or profile_dir()) / "Default" / "Preferences").read_text(encoding="utf-8"))
+        return isinstance(p["browser"]["app_window_placement"]["localhost_/"], dict)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def work_area() -> tuple[int, int, int, int] | None:
+    """The primary screen's work area (left, top, right, bottom) without the taskbar, in the coordinates Edge's
+    --window-* switches use (this process is not DPI aware, so Windows scales them the same way). None off Windows."""
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+        r = wt.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0):        # SPI_GETWORKAREA
+            return r.left, r.top, r.right, r.bottom
+    except (ImportError, AttributeError, OSError):
+        pass
+    return None
+
+
+def first_geometry(area: tuple[int, int, int, int] | None = None) -> list[str]:
+    """--window-size / --window-position for the very first window: 1180x820 (smaller on a small screen), centred."""
+    area = area or work_area()
+    w, h = WINDOW_W, WINDOW_H
+    if not area:
+        return [f"--window-size={w},{h}"]
+    left, top, right, bottom = area
+    w, h = min(w, int((right - left) * 0.94)), min(h, int((bottom - top) * 0.94))
+    x, y = left + max(0, (right - left - w) // 2), top + max(0, (bottom - top - h) // 2)
+    return [f"--window-size={w},{h}", f"--window-position={x},{y}"]
+
+
+def edge_args(edge: str, url: str, first: bool | None = None) -> list[str]:
+    """``first``: give the size and place (only while Edge keeps none for our window: passing --window-size every time
+    would undo the size the user chose). Default: read the profile."""
+    prof = profile_dir()
+    first = not placement_saved(prof) if first is None else first
     return [edge, f"--app={url}", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
-            "--disable-sync", "--lang=ar", "--window-size=1180,820",
+            "--disable-sync", "--lang=ar", *(first_geometry() if first else []),
             "--disk-cache-size=33554432",    # the window's own Edge profile never keeps more than 32 MiB of cache
             # the page's 10 s heartbeat must keep running while the window is minimised or covered
             "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
@@ -120,14 +174,14 @@ def info_file() -> Path:
 
 
 def running_url() -> str | None:
-    """The running instance's window URL (with its session token), or None."""
+    """The running instance's window URL (localhost, with its session token), or None. Pinged on 127.0.0.1."""
     try:
         info = json.loads(info_file().read_text(encoding="utf-8"))
         url, token = info["url"], info["token"]
         req = urllib.request.Request(url + "api/ping", headers={"X-Arrabha-Token": token})
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3) as r:
             if json.loads(r.read()).get("app") == "arrabha-library":
-                return f"{url}#t={token}"
+                return f"{window_url(url)}#t={token}"
     except (OSError, ValueError, KeyError):
         pass
     return None
@@ -212,7 +266,8 @@ def main(argv=None) -> int:
         url = running_url()
         if url and not a.no_browser:
             open_window(url + shown)          # the running instance: just show it (on the linked game)
-        print(f"already running: {url.split('#', 1)[0] if url else '?'}", flush=True)   # never the token
+        shown_url = url.split("#", 1)[0].replace("://localhost:", "://127.0.0.1:", 1) if url else "?"
+        print(f"already running: {shown_url}", flush=True)   # the server's address, never the token
         return 0
     try:
         if a.restore_all is not None:
@@ -230,7 +285,11 @@ def main(argv=None) -> int:
         threading.Thread(target=stopper, daemon=True).start()
         threading.Thread(target=auto_update_loop, args=(QUIT,), daemon=True).start()   # «حدّث تعريباتي وحدك»
         if not a.no_browser:
-            threading.Thread(target=watch, args=(open_window(f"{url}#t={TOKEN}{shown}"), QUIT), daemon=True).start()
+            from . import taskbar, window
+            proc = open_window(f"{window_url(url)}#t={TOKEN}{shown}")
+            window.set_process(proc)          # the folder dialog's owner and the taskbar button
+            threading.Thread(target=watch, args=(proc, QUIT), daemon=True).start()
+            threading.Thread(target=taskbar.loop, args=(QUIT, window.hwnd), daemon=True).start()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

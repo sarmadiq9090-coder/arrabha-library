@@ -30,6 +30,7 @@ class Job:
         self.cancel = threading.Event()
         self.cancellable = True
         self.started = time.time()
+        self.ended = 0.0                  # time.time() when it finished (the taskbar's red holds a while after)
         self.note = ""                    # e.g. «انقطع الاتصال، نعيد المحاولة…»
         self.samples: list[tuple[float, int]] = []
         self.moved = time.monotonic()     # the last time a byte arrived (or a step began): «لا تصل بيانات…»
@@ -146,6 +147,7 @@ def start(kind: str, gid: str, fn) -> Job:
                           "message_ar": "حدث خطأ غير متوقع ولم تكتمل العملية. أعد تشغيل البرنامج ثم حاول مرة أخرى."}
             job.state = "error"
         finally:
+            job.ended = time.time()
             _local.job = None
     threading.Thread(target=run, daemon=True, name=f"job-{job.id}").start()
     return job
