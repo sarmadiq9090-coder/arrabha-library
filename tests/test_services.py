@@ -220,6 +220,38 @@ class AutoUpdate(LibCase):
         self.assertEqual([x["kind"] for x in news.pending()], ["auto_updated"])
         self.assertFalse(server.auto_update_tick())                             # nothing due any more
 
+    def half_removal(self):
+        """The update's removal of the old version leaves one file (held by an antivirus / anti-cheat): _undo says so
+        without raising, as in real life."""
+        real, calls = installer._undo, {"n": 0}
+
+        def locked(j):
+            r = real(j)
+            calls["n"] += 1
+            return dict(r, ok=False, failed=["Data/strings.txt"]) if calls["n"] == 1 else r
+        return mock.patch.object(installer, "_undo", side_effect=locked)
+
+    def test_a_half_removal_is_a_failure_and_the_old_version_comes_back(self):
+        with self.half_removal():
+            r = self.run_auto()
+        self.assertEqual(r["updated"], [], "never «حدّثنا تلقائياً» when the update did not happen")
+        self.assertEqual([x["kind"] for x in r["failed"]], ["auto_update_failed"])
+        self.assertIn("أغلق البرنامج وافتحه من جديد", r["failed"][0]["message_ar"])
+        self.assertEqual(list(autoupdate.failures(catalog.load()["games"])), ["fake-game"])
+        self.assertEqual(installer.status(self.game())["state"], "unfinished")       # said plainly on the page
+        out = installer.recover_all()                                                 # the next start
+        self.assertTrue(out and all(x.get("ok") for x in out), out)
+        j = installer.load_journal("fake-game")
+        self.assertEqual((j["state"], j["version"]), ("installed", "1.0"), "the previous version is back")
+        self.assertEqual((self.game_dir / "Data" / "strings.txt").read_bytes(), V1["Data/strings.txt"])
+
+    def test_update_all_reports_a_half_removal(self):
+        with self.half_removal():
+            r = server.update_all(catalog.load()["games"])
+        self.assertFalse(r["ok"], r)
+        self.assertEqual([x["ok"] for x in r["results"]], [False])
+
+
 
 def appdetails(appid: str, langs_html: str | None, success: bool = True) -> bytes:
     data = {"type": "game", "name": "x", "header_image": "https://shared.akamai.steamstatic.com/h.jpg"}

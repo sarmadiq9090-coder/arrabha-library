@@ -1223,8 +1223,12 @@ def _update(game: dict, confirm_build: bool) -> dict:
     keep_snap = False
     try:
         r = _remove(gid)
-        if not r["ok"]:
-            return r
+        if not r["ok"]:                             # some old files could not be put back (held by an antivirus or an
+            keep_snap = True                        # anti-cheat): the journal stays «removing»; the next start finishes
+            raise LibraryError(                     # the removal (recover_all), then puts this version back from the snap
+                f"فشل التحديث: تعذّر إزالة النسخة السابقة كاملة ({_files(r['failed'][:10])}). أغلق اللعبة وSteam، "
+                "ثم أغلق البرنامج وافتحه من جديد: نُكمل إزالتها ثم نُرجعها كما كانت.", "update_incomplete",
+                ",".join(r["failed"]))
         try:
             res = _install(new, True)               # the build question was answered above
         except Exception as e:

@@ -28,6 +28,7 @@ log = logging.getLogger("arrabha_library")
 LATER = frozenset({"game_running", "steam_running", "steam_busy", "tasklist", "build_mismatch", "busy", "no_space",
                    "journal_corrupt", "no_game", "cancelled"})
 SPACE_AR = "المساحة غير كافية على القرص."
+NOT_DONE_AR = "لم يكتمل التحديث، والنسخة المثبّتة باقية."
 
 
 def enabled() -> bool:
@@ -100,6 +101,11 @@ def run(games: list[dict]) -> dict:
         except Exception:  # noqa: BLE001 - one game never stops the others; the user is told
             log.exception("auto-update of %s failed", gid)
             ar = "حدث خطأ غير متوقع ولم يكتمل التحديث."
+            _failed(gid, item, ar)
+            res["failed"].append(dict(item, kind="auto_update_failed", message_ar=ar))
+            continue
+        if r.get("ok") is not True:                   # never «حدّثنا تلقائياً» for an update that did not happen
+            ar = str(r.get("message_ar") or NOT_DONE_AR)
             _failed(gid, item, ar)
             res["failed"].append(dict(item, kind="auto_update_failed", message_ar=ar))
             continue

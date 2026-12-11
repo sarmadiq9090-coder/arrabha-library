@@ -424,6 +424,9 @@ def update_all(games: list[dict]) -> dict:
             continue
         try:
             r = installer.update(g)
+            if r.get("ok") is not True:                  # an update that did not happen is never reported as done
+                results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {r.get('message_ar') or 'لم يكتمل التحديث.'}"})
+                return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
             results.append({"id": g["id"], "ok": True, "message_ar": f"{g['name_ar']}: {r.get('message_ar', 'تمّ.')}"})
         except LibraryError as e:
             results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {e.ar}"})
