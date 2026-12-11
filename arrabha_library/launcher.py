@@ -218,7 +218,7 @@ def main(argv=None) -> int:
         if a.restore_all is not None:
             return restore_all_cli(a.restore_all or None)
         from .common import write_json
-        from .server import QUIT, TOKEN, make_server
+        from .server import QUIT, TOKEN, auto_update_loop, make_server
         httpd = make_server(a.port)
         url = f"http://127.0.0.1:{httpd.server_address[1]}/"
         write_json(info_file(), {"url": url, "pid": os.getpid(), "token": TOKEN})
@@ -228,6 +228,7 @@ def main(argv=None) -> int:
             QUIT.wait()
             httpd.shutdown()
         threading.Thread(target=stopper, daemon=True).start()
+        threading.Thread(target=auto_update_loop, args=(QUIT,), daemon=True).start()   # «حدّث تعريباتي وحدك»
         if not a.no_browser:
             threading.Thread(target=watch, args=(open_window(f"{url}#t={TOKEN}{shown}"), QUIT), daemon=True).start()
         try:

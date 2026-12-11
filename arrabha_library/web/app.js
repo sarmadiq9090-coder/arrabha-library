@@ -83,7 +83,11 @@ function render() {
     const fresh = s.news.filter((x) => x.kind === "owned_new").map((x) => x.name_ar);
     const came = s.news.filter((x) => x.kind === "followed").map((x) => x.name_ar);
     const back = s.news.filter((x) => x.kind === "reapplied").map((x) => x.name_ar);
+    const autoUp = s.news.filter((x) => x.kind === "auto_updated").map((x) => x.name_ar);
+    const autoBad = s.news.filter((x) => x.kind === "auto_update_failed").map((x) => x.name_ar + " (" + (x.message_ar || "") + ")");
     const parts = [];
+    if (autoUp.length) parts.push("حدّثنا تلقائياً تعريب " + autoUp.join("، ") + "؛ وتستطيع الرجوع للنسخة السابقة من بطاقته");
+    if (autoBad.length) parts.push("تعذّر التحديث التلقائي لتعريب " + autoBad.join("، ") + "؛ حدّثه من بطاقته");
     if (back.length) parts.push("أعدنا التعريب تلقائياً في " + back.join("، ") + " بعد أن أرجعه Steam");
     if (came.length) parts.push("صار معرّباً ما طلبتَ أن نخبرك به: " + came.join("، "));
     if (undone.length) parts.push("توقّف التعريب في " + undone.join("، ") + " لأن Steam حدّث اللعبة أو أرجع ملفاتها؛ تجد الحل على بطاقتها");
@@ -210,6 +214,9 @@ async function settingsDialog() {
   const auto = el("input", {type: "checkbox", id: "set-auto"});
   auto.checked = !!st.autostart;
   auto.addEventListener("change", async () => { const r = await saveSetting({autostart: auto.checked}); if (!r.settings) auto.checked = !auto.checked; });
+  const au = el("input", {type: "checkbox", id: "set-autoupdate"});
+  au.checked = !!st.auto_update;
+  au.addEventListener("change", async () => { const r = await saveSetting({auto_update: au.checked}); if (!r.settings) au.checked = !au.checked; });
   const re = el("input", {type: "checkbox", id: "set-reapply"});
   re.checked = !!st.auto_reapply;
   re.addEventListener("change", async () => { const r = await saveSetting({auto_reapply: re.checked}); if (!r.settings) re.checked = !re.checked; });
@@ -221,7 +228,10 @@ async function settingsDialog() {
       el("label", {for: "set-auto"}, auto, el("span", {text: "افحص التعريبات الجديدة مرة في اليوم عند تشغيل الحاسوب"})),
       el("p", {class: "small soft", text: "يعمل في الخلفية لحظات ثم يُغلق، ويُظهر تنبيهاً واحداً إن وجد تحديثاً لتعريباتك أو تعريباً جديداً لإحدى ألعابك. لا يغيّر شيئاً في ألعابك."}),
       el("label", {for: "set-reapply"}, re, el("span", {text: "أعد التعريب تلقائياً إن أرجع Steam ملفات اللعبة إلى الإنجليزية"})),
-      el("p", {class: "small soft", text: "مع الفحص اليومي فقط، وحين يكون التعريب مجرَّباً على نسخة لعبتك واللعبة مغلقة. نخبرك بتنبيه بعدها."}))],
+      el("p", {class: "small soft", text: "مع الفحص اليومي فقط، وحين يكون التعريب مجرَّباً على نسخة لعبتك واللعبة مغلقة. نخبرك بتنبيه بعدها."})),
+    el("fieldset", {class: "radios"}, el("legend", {text: "تحديث التعريبات"}),
+      el("label", {for: "set-autoupdate"}, au, el("span", {text: "حدّث تعريباتي وحدك"})),
+      el("p", {class: "small soft", text: "حين يصدر تحديث لتعريب مثبّت نثبّته بلا ضغطة: مع الفحص اليومي وحين يكون البرنامج مفتوحاً بلا عمل، وفقط إن كان مجرَّباً على نسخة لعبتك واللعبة مغلقة. محاولة واحدة لكل نسخة، ونخبرك بتنبيه، وتبقى «ارجع للنسخة السابقة» متاحة."}))],
     [{text: "تمّ", value: true, cls: "primary"}], {focus: "first"});
 }
 $("settings").addEventListener("click", settingsDialog);

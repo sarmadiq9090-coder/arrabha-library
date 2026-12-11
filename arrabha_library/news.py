@@ -65,6 +65,9 @@ def open_app(games: list[dict], baseline=_UNSET) -> list[dict]:
 
 
 # ---------------------------------------------------------------- the background check
+KEEP_KINDS = ("followed", "auto_updated", "auto_update_failed")    # said once: a later check never drops them
+
+
 def news_file() -> Path:
     return home() / "news.json"
 
@@ -180,7 +183,7 @@ def notify(title: str, text: str) -> bool:
 
 def run_background(force: bool = False) -> dict:
     """``--background`` (start with Windows): at most once a day; check, keep a flag for the UI, one notification."""
-    from . import catalog
+    from . import autoupdate, catalog
     s = settings.load()
     if not force and s["last_background"] == today():
         return {"ran": False, "items": []}
@@ -188,16 +191,23 @@ def run_background(force: bool = False) -> dict:
     cat = catalog.load()
     if cat["error_ar"] or not cat["games"]:
         return {"ran": True, "items": []}
-    items = check(cat["games"])
+    # «حدّث تعريباتي وحدك» (does nothing when it is off); never from the saved copy of an unreachable catalog
+    auto = autoupdate.run(cat["games"]) if cat.get("origin") != "cache" else {"updated": [], "failed": [], "later": []}
+    done = {x["id"] for x in auto["updated"] + auto["failed"]}
+    items = auto["updated"] + auto["failed"] + [x for x in check(cat["games"])
+                                                if not (x["kind"] == "update" and x["id"] in done)]
     if items:
-        kept = [x for x in pending() if x.get("kind") == "followed"]          # not yet seen in the app
+        kept = [x for x in pending() if x.get("kind") in KEEP_KINDS]           # not yet seen in the app
         write_json(news_file(), {"date": today(), "items": kept + [x for x in items if x not in kept]})
         ups = sum(1 for x in items if x["kind"] == "update")
         undone = [x["name_ar"] for x in items if x["kind"] in ("reverted", "game_updated")]
         came = [x["name_ar"] for x in items if x["kind"] == "followed"]
         back = [x["name_ar"] for x in items if x["kind"] == "reapplied"]
-        new = len(items) - ups - len(undone) - len(came) - len(back)
+        autos = sum(1 for x in items if x["kind"] in ("auto_updated", "auto_update_failed"))
+        new = len(items) - ups - len(undone) - len(came) - len(back) - autos
         parts = []
+        if autos:
+            parts.append(autoupdate.summary_ar(auto))
         if back:
             parts.append("أعدنا التعريب العربي تلقائياً في " + "، ".join(back[:3]) + (" وغيرها" if len(back) > 3 else "")
                          + " بعد أن أرجعه Steam")

@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import (
     VERSION,
+    autoupdate,
     catalog,
     changes,
     common,
@@ -268,6 +269,8 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "news": news.pending(),
             "app_news": STATE.app_news,
             "job": j.view() if j else None,
+            "auto_failed": [dict(x, id=gid, name_ar=next((g["name_ar"] for g in cat["games"] if g["id"] == gid), gid))
+                            for gid, x in sorted(autoupdate.failures(cat["games"]).items())],
             "games": [_card(g, rated) for g in games]}
 
 
@@ -443,6 +446,53 @@ def _job(kind: str, gid: str, fn) -> dict:
         finally:
             STATE.invalidate()
     return {"job": jobs.start(kind, gid, run).view()}
+
+
+def _auto_update_job(games: list[dict]) -> dict:
+    """The job body of «حدّث تعريباتي وحدك» while the app is open: one try per due update, the banner, ONE
+    notification for the whole run."""
+    try:
+        res = autoupdate.run(games)
+    finally:
+        STATE.invalidate()
+    items = res["updated"] + res["failed"]
+    if items:
+        news.add_pending(items)
+        threading.Thread(target=news.notify, args=("مكتبة عرّبها", autoupdate.summary_ar(res) + "."), daemon=True).start()
+    text = autoupdate.summary_ar(res) or "لا تحديثات الآن."
+    return {"ok": not res["failed"], "message_ar": text + ".", "updated": [x["id"] for x in res["updated"]],
+            "failed": [x["id"] for x in res["failed"]]}
+
+
+def auto_update_tick() -> bool:
+    """While the app is open: start the automatic updates as a job when the setting is on, the catalog in memory was
+    read fresh (never the saved copy shown before the network answered), no other job runs and something is due.
+    True when a job was started. Never raises."""
+    try:
+        if not autoupdate.enabled():
+            return False
+        cat = STATE.cat
+        if cat is None or cat.get("stale") or cat.get("origin") not in ("url", "file") or jobs.busy() is not None:
+            return False
+        games = list(cat["games"])
+        if not autoupdate.due(games):
+            return False
+        jobs.start("auto-update", "", lambda: _auto_update_job(games))
+        return True
+    except LibraryError:                       # «busy»: a job started meanwhile; the next tick tries again
+        return False
+    except Exception:  # noqa: BLE001 - a background courtesy
+        log.exception("auto-update tick failed")
+        return False
+
+
+def auto_update_loop(stop: threading.Event, first_s: float = 120.0, every_s: float = 3600.0) -> None:
+    """A tick two minutes after the start (the page has refreshed the catalog by then), then every hour (the catalog
+    in memory changes only when the page refreshes it; one try per version keeps a failing update from looping)."""
+    wait = first_s
+    while not stop.wait(wait):
+        auto_update_tick()
+        wait = every_s
 
 
 def _reenable_later(gid: str) -> None:
