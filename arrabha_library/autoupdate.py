@@ -39,6 +39,7 @@ INTERRUPTED_AR = ("انقطع التحديث التلقائي قبل أن يكت
                   "التشغيل التالي. حدّثه بنفسك متى شئت.")
 NOT_DONE_AR = "لم يكتمل التحديث، والنسخة المثبّتة باقية."
 PAUSED: dict[str, tuple[str, str]] = {}      # id -> (version key, day): cancelled by the player, not again before then
+ACTIVE: set[str] = set()                     # being updated now: its «انقطع» stands only for a crash, never shown meanwhile
 
 
 def enabled() -> bool:
@@ -100,6 +101,7 @@ def run(games: list[dict]) -> dict:
             log.info("auto-update of %s not now: %s", gid, e.code)
             res["later"].append(gid)
             continue
+        ACTIVE.add(gid)
         _begin(gid, _key(g), item)                    # before the attempt: never a second try; a crash is told
         try:
             r = installer.update(g)
@@ -120,6 +122,8 @@ def run(games: list[dict]) -> dict:
             _failed(gid, item, ar)
             res["failed"].append(dict(item, kind="auto_update_failed", message_ar=ar))
             continue
+        finally:
+            ACTIVE.discard(gid)
         if r.get("ok") is not True:                   # never «حدّثنا تلقائياً» for an update that did not happen
             ar = str(r.get("message_ar") or NOT_DONE_AR)
             _failed(gid, item, ar)
@@ -174,6 +178,8 @@ def failures(games: list[dict]) -> dict:
     by_id = {g["id"]: g for g in games}
     out = {}
     for gid, x in f.items():
+        if gid in ACTIVE:
+            continue
         g = by_id.get(gid)
         j = installer.load_journal(gid)
         if g and j and isinstance(x, dict) and x.get("version") == g.get("version") and j.get("version") != g.get("version"):

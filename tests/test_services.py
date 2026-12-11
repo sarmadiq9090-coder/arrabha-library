@@ -272,6 +272,16 @@ class AutoUpdate(LibCase):
         self.assertEqual([x["version"] for x in self.run_auto()["updated"]], ["2.1"])
         self.assertEqual(settings.load()["auto_failed"], {}, "a success clears it")
 
+    def test_no_failure_shown_while_the_update_runs(self):
+        seen = {}
+
+        def slow(g):                                   # the page asks for its state in the middle of the update
+            seen.update(autoupdate.failures(catalog.load()["games"]))
+            return {"ok": True, "message_ar": "تمّ."}
+        with mock.patch.object(installer, "update", side_effect=slow):
+            self.run_auto()
+        self.assertEqual(seen, {}, "«انقطع» is for a crash, not for an update that is still running")
+
     def test_a_cancel_waits_for_the_next_start(self):
         with mock.patch.object(installer, "update", side_effect=LibraryError("ألغيت التنزيل.", "cancelled")):
             r = self.run_auto()
