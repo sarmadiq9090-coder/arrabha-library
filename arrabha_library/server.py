@@ -758,8 +758,9 @@ def api_post(path: str, body: dict) -> dict:
         url = linereports.report(g["id"], str(body.get("line") or ""), str(body.get("reason") or ""))
         open_external(url)
         return {"ok": True, "url": url}
-    if path == "/api/heartbeat":
-        return {"ok": True}
+    if path == "/api/heartbeat":                        # also which job runs: one the app started by itself
+        j = jobs.busy()                                 # («حدّث تعريباتي وحدك») shows on the page within 10 s
+        return {"ok": True, "job": j.view() if j else None}
     if path == "/api/bye":
         LIFE.gone()
         return {"ok": True}

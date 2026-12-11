@@ -593,3 +593,30 @@ class TaskbarProgress(LibCase):
         stop = threading.Event()
         threading.Timer(0.05, stop.set).start()
         taskbar.loop(stop, lambda: None, poll_s=0.001, make=mock.MagicMock(side_effect=AssertionError("called")))
+
+
+class PageHooks(LibCase):
+    """The redesigned page (2026-12-11): the heartbeat names the running job (an automatic update started by the app
+    shows on the page), and the list's rows / covers choice is a setting (the window's port changes every run)."""
+
+    def test_heartbeat_names_the_running_job(self):
+        self.assertEqual(server.api_post("/api/heartbeat", {}), {"ok": True, "job": None})
+        gate = threading.Event()
+        j = jobs.start("auto-update", "", lambda: gate.wait(5) and {"ok": True})
+        try:
+            hb = server.api_post("/api/heartbeat", {})
+            self.assertEqual((hb["job"]["id"], hb["job"]["kind"], hb["job"]["state"]), (j.id, "auto-update", "running"))
+        finally:
+            gate.set()
+        for _ in range(100):
+            if j.state != "running":
+                break
+            time.sleep(0.02)
+        self.assertIsNone(server.api_post("/api/heartbeat", {})["job"])
+
+    def test_list_view_setting(self):
+        self.assertEqual(settings.public()["list_view"], "rows")
+        self.assertEqual(server.api_post("/api/settings", {"list_view": "covers"})["settings"]["list_view"], "covers")
+        with self.assertRaises(LibraryError):
+            server.api_post("/api/settings", {"list_view": "tiles"})
+        self.assertEqual(settings.public()["list_view"], "covers")
