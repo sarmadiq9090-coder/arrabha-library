@@ -420,7 +420,7 @@ def update_all(games: list[dict]) -> dict:
         if st.get("state") != "installed" or not st.get("update_available"):
             continue
         if st.get("update_build_differs"):
-            skipped.append({"id": g["id"], "message_ar": f"{g['name_ar']}: التحديث لم يُختبر على إصدار لعبتك، حدّثه من بطاقته بعد التأكيد."})
+            skipped.append({"id": g["id"], "message_ar": f"{g['name_ar']}: التحديث لم يُختبر على إصدار لعبتك، حدّثه من تفاصيله بعد التأكيد."})
             continue
         try:
             r = installer.update(g)
@@ -501,8 +501,8 @@ def _auto_update_job(games: list[dict]) -> dict:
     if items:
         news.add_pending(items)
         threading.Thread(target=news.notify, args=("مكتبة عرّبها", autoupdate.summary_ar(res) + "."), daemon=True).start()
-    text = autoupdate.summary_ar(res) or "لا تحديثات الآن."
-    return {"ok": not res["failed"], "message_ar": text + ".", "updated": [x["id"] for x in res["updated"]],
+    text = autoupdate.summary_ar(res)
+    return {"ok": not res["failed"], "message_ar": text + "." if text else "لا تحديثات الآن.", "updated": [x["id"] for x in res["updated"]],
             "failed": [x["id"] for x in res["failed"]]}
 
 

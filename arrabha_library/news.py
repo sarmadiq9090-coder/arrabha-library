@@ -85,10 +85,11 @@ def dismiss() -> None:
 
 
 def add_pending(items: list[dict]) -> None:
-    """Add to the banner's list (a later background check replaces the rest, never these)."""
-    have = pending()
-    keys = {(x.get("id"), x.get("kind")) for x in have}
-    write_json(news_file(), {"date": today(), "items": have + [x for x in items if (x["id"], x["kind"]) not in keys]})
+    """Add to the banner's list (a later background check replaces the rest, never these). One item per game and kind:
+    a newer one replaces the older (a second version updated before the banner was seen names the latest)."""
+    new = {(x["id"], x["kind"]) for x in items}
+    have = [x for x in pending() if (x.get("id"), x.get("kind")) not in new]
+    write_json(news_file(), {"date": today(), "items": have + list(items)})
 
 
 def broken(g: dict, j: dict) -> str:

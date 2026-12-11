@@ -11,7 +11,8 @@ version kept for «ارجع للنسخة السابقة», the old version put b
 
 One attempt per version: ``auto_tried`` {id: "version|sha256"} is saved BEFORE the attempt, so a failure (or a crash in
 the middle) is never retried for the same version; a newer version (or a republished zip) gets one attempt of its own.
-Only a reason that is about the moment (the game or Steam running, no space, another job) puts it back for later.
+Only a reason that is about the moment (the game or Steam running, no space, another job) puts it back for later; a
+cancel by the player waits for the next start of the app or the next day (``PAUSED``, in memory).
 ``auto_failed`` {id: {version, message_ar, date}} is shown on the page until the translation is up to date again. It is
 written together with ``auto_tried`` («انقطع», for a crash in the middle: the next start puts the old version back and
 the player is told) and replaced by the real outcome when the attempt ends.
@@ -37,6 +38,7 @@ SPACE_AR = "المساحة غير كافية على القرص."
 INTERRUPTED_AR = ("انقطع التحديث التلقائي قبل أن يكتمل (ربما أُطفئ الحاسوب أو أُغلق البرنامج)، فأرجعنا النسخة السابقة عند "
                   "التشغيل التالي. حدّثه بنفسك متى شئت.")
 NOT_DONE_AR = "لم يكتمل التحديث، والنسخة المثبّتة باقية."
+PAUSED: dict[str, tuple[str, str]] = {}      # id -> (version key, day): cancelled by the player, not again before then
 
 
 def enabled() -> bool:
@@ -64,6 +66,8 @@ def due(games: list[dict]) -> list[dict]:
         if g.get("install") != "copy" or g.get("signed") is False or g.get("offline"):
             continue
         if installer.load_journal(g["id"]) is None or tried.get(g["id"]) == _key(g):
+            continue
+        if PAUSED.get(g["id"]) == (_key(g), time.strftime("%Y-%m-%d")):
             continue
         try:
             st = installer.status(g)
@@ -103,6 +107,8 @@ def run(games: list[dict]) -> dict:
             if e.code in LATER:
                 _remember(gid, None)
                 _failed(gid, None, "")
+                if e.code == "cancelled":                 # the player said no: not again within the hour
+                    PAUSED[gid] = (_key(g), time.strftime("%Y-%m-%d"))
                 res["later"].append(gid)
                 continue
             _failed(gid, item, e.ar)

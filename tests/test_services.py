@@ -272,6 +272,22 @@ class AutoUpdate(LibCase):
         self.assertEqual([x["version"] for x in self.run_auto()["updated"]], ["2.1"])
         self.assertEqual(settings.load()["auto_failed"], {}, "a success clears it")
 
+    def test_a_cancel_waits_for_the_next_start(self):
+        with mock.patch.object(installer, "update", side_effect=LibraryError("ألغيت التنزيل.", "cancelled")):
+            r = self.run_auto()
+        self.assertEqual(r["later"], ["fake-game"])
+        self.assertEqual(autoupdate.due(catalog.load()["games"]), [], "not again within the hour")
+        self.assertEqual(settings.load()["auto_failed"] or {}, {}, "a cancel is not a failure")
+        autoupdate.PAUSED.clear()                                                     # the next start
+        self.assertEqual([g["id"] for g in autoupdate.due(catalog.load()["games"])], ["fake-game"])
+
+    def test_the_job_message_and_the_banner(self):
+        with mock.patch.object(autoupdate, "run", return_value={"updated": [], "failed": [], "later": []}):
+            self.assertEqual(server._auto_update_job([])["message_ar"], "لا تحديثات الآن.")
+        item = {"id": "fake-game", "name_ar": "لعبة", "kind": "auto_updated"}
+        news.add_pending([dict(item, version="2.0")])
+        news.add_pending([dict(item, version="2.1")])
+        self.assertEqual([x["version"] for x in news.pending()], ["2.1"], "the banner names the latest version")
 
 
 def appdetails(appid: str, langs_html: str | None, success: bool = True) -> bytes:
@@ -641,6 +657,18 @@ class TaskbarProgress(LibCase):
         self.assertEqual(calls, [(77, taskbar.NORMAL, 10, 100), (77, taskbar.NORMAL, 50, 100), (77, taskbar.NONE, 0, 0)])
         boom = mock.MagicMock(side_effect=OSError("no taskbar"))
         taskbar.loop(threading.Event(), lambda: 77, poll_s=0.001, make=boom)          # returns, logs, no raise
+
+    def test_no_window_backs_off(self):
+        n = {"i": 0}
+
+        def none():
+            n["i"] += 1
+            return None
+        self.job(step="download", got=1, total=10)
+        stop = threading.Event()
+        threading.Timer(0.4, stop.set).start()
+        taskbar.loop(stop, none, poll_s=0.01, make=mock.MagicMock(side_effect=AssertionError("called")))
+        self.assertLess(n["i"], 12, "no window: the lookups slow down (was every poll: ~40 here)")
 
     def test_no_window_no_call(self):
         stop = threading.Event()

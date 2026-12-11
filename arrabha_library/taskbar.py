@@ -13,6 +13,7 @@ from . import jobs
 
 log = logging.getLogger("arrabha_library")
 POLL_S = 0.5
+MAX_WAIT_S = 8.0                     # the longest pause between window lookups while there is no window
 ERROR_HOLD_S = 20.0
 NONE, INDETERMINATE, NORMAL, ERROR = 0, 1, 2, 4            # TBPF_* flags
 CLSID_TASKBAR = "56FDF344-FD6D-11d0-958A-006097C9A090"
@@ -71,13 +72,18 @@ def loop(stop: threading.Event, get_hwnd, poll_s: float = POLL_S, make=Button) -
     """Until ``stop``: keep the taskbar button in step with :func:`desired`."""
     button = None
     shown: tuple | None = None
-    while not stop.wait(poll_s):
+    wait, misses = poll_s, 0
+    while not stop.wait(wait):
+        wait = poll_s
         try:
             want = desired()
             h = get_hwnd()
-            if not h:
+            if not h:                           # no window (yet, or closed): each lookup walks every window, so slow down
                 shown = None
+                misses += 1
+                wait = min(poll_s * (2 ** min(misses, 8)), MAX_WAIT_S)
                 continue
+            misses = 0
             flag, done, total = want
             key = (h, flag, done * 1000 // total if total else 0)                       # 0.1 % steps only
             if key == shown:
