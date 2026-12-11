@@ -119,14 +119,15 @@ def icon_png() -> bytes:
 
 
 def shot_png(after: bool) -> bytes:
-    """A 640x360 'menu screen': four menu bars; before = grey bars on the left (English), after = teal bars on the right."""
+    """A 640x360 'menu screen': four menu bars across it; before = grey bars from the left (English), after = teal bars
+    from the right (Arabic), so the before / after divider shows a difference wherever it stands."""
     def px(x, y):
         for i in range(4):
             top = 80 + i * 60
             if top <= y < top + 36:
-                if after and 330 <= x < 580:
-                    return (40, 150, 170) if (x - 330) // 4 % 9 else (230, 250, 252)
-                if not after and 60 <= x < 310:
+                if after and 120 <= x < 580:
+                    return (40, 150, 170) if (580 - x) // 4 % 9 else (230, 250, 252)
+                if not after and 60 <= x < 520:
                     return (150, 150, 150) if (x - 60) // 4 % 9 else (250, 250, 250)
         return _mix((22, 26, 40), (60, 40, 70), y / 360)
     return png(640, 360, px)
@@ -313,7 +314,7 @@ def main() -> int:
         installer.install(next(g for g in catalog.load()["games"] if g["id"] == a.installed))
     if a.update_available:               # installed one version back: the catalog's version is an update
         g = next(g for g in catalog.load()["games"] if g["id"] == a.update_available)
-        installer.install(dict(g, version="1.1.0"))
+        installer.install(dict(g, version="0.1.0" if str(g.get("version", "")) <= "1.0.0" else "1.0.0"))
         if a.auto_failed:
             settings.update(auto_update=True, auto_failed={g["id"]: {
                 "version": g["version"], "message_ar": "انقطع الاتصال أثناء التنزيل.", "date": "2026-12-11"}})
