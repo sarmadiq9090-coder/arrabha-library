@@ -1,6 +1,6 @@
 /* مكتبة عرّبها: the page, core: helpers, icons, the API (and the connection), toasts, the one dialog, the small menus and
    the program's habits (no browser right-click, F5 / Ctrl+R load the data again, no zoom). Script order in index.html:
-   core.js, screens.js, cards.js, app.js (each uses the ones before it; app.js starts the page). Text only through
+   core.js, screens.js, cards.js, suggest.js, app.js (each uses the ones before it; app.js starts the page). Text only through
    textContent (catalog data is remote data), links only after a check, style only through the CSSOM (the CSP). */
 "use strict";
 
@@ -28,6 +28,7 @@ const ICON = {
   keys: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
   dots: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/>',
   flame: '<path d="M12 21c-3.9 0-6.5-2.6-6.5-6.2 0-3.3 2.6-5.1 3.6-8.3 1.9 1.3 2.6 3.2 2.6 4.6 1-.8 1.6-2 1.7-3.4 2.6 1.9 5.1 4.3 5.1 7.4 0 3.4-2.6 5.9-6.5 5.9z"/>',
+  pen: '<path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5z"/><path d="M13.5 7l3 3M4 20h6"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.4 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   power: '<path d="M12 3v8"/><path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/>',
   gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/>',

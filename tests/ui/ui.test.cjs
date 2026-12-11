@@ -491,6 +491,76 @@ const TESTS_AUTO = {
     assert.ok(await p.locator('#lbody .card[data-id="epic-demo"]').count(), "and under «لها تحديث»");
   },
 };
+/* «اقترح تصحيحاً لهذا السطر» and «اقتراحاتي» (1.3.0): a demo whose «اقتراحاتي» already holds four suggestions */
+const TESTS_SUGGEST = {
+  async "«اقتراحاتي»: each suggestion with its fate from the installed translation; «أرسل الآن» for one kept for later"(p) {
+    await menu(p, "#morebtn", "#mysuggest");
+    await waitFor(p, () => document.querySelectorAll(".sg-mine .sg-item").length === 4, "four suggestions");
+    const pills = (await p.locator(".sg-mine .pill").allTextContents()).map((t) => t.trim());
+    assert.deepStrictEqual(pills, ["لم يُرسل بعد", "فُتحت صفحة الإرسال", "تغيّر السطر في النسخة 1.2.0", "طُبّق في النسخة 1.2.0"]);
+    assert.deepStrictEqual(await axeCheck(p, "«اقتراحاتي»"), []);
+    await p.locator(".sg-mine button", {hasText: "أرسل الآن"}).click();
+    await waitFor(p, () => [...document.querySelectorAll(".sg-mine .pill")].filter((x) => x.textContent === "فُتحت صفحة الإرسال").length === 2,
+      "the kept one is now opened");
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+  },
+  async "«اقترح تصحيحاً»: find the line, the placeholders are checked, a preview of exactly what is sent, then the site's page"(p) {
+    await openGame(p, "click-the-button");
+    await p.locator('#detail .dsec .acts button[data-act="suggest"]').click();
+    await waitFor(p, () => !!document.getElementById("sg-q"), "the suggest window");
+    assert.ok(await p.locator("#dlg-actions button.primary").isDisabled(), "nothing yet: the button waits");
+    await p.fill("#sg-q", "رسائل");
+    await waitFor(p, () => document.querySelectorAll("#sg-list input").length === 1, "one line found");
+    await p.locator("#sg-list label").first().click();
+    await waitFor(p, () => document.getElementById("sg-text") && document.getElementById("sg-text").value.includes("{0}"), "the line to edit");
+    await waitFor(p, () => /لم تغيّر/.test(document.getElementById("sg-check").textContent), "unchanged: said so");
+    await p.fill("#sg-text", "لديك رسالة جديدة من <b>القطة</b>");
+    await waitFor(p, () => /«\{0\}»/.test(document.getElementById("sg-check").textContent), "the missing placeholder is named");
+    assert.ok(await p.locator("#dlg-actions button.primary").isDisabled(), "a problem: the button waits");
+    await p.fill("#sg-text", "لديك {0} رسالة جديدة من <b>القطة</b>");
+    await waitFor(p, () => !!document.querySelector("#sg-check .sg-ok"), "the check passes");
+    await p.selectOption("#sg-why", "grammar");
+    await waitFor(p, () => !document.querySelector("#dlg-actions button.primary").disabled, "ready");
+    await p.waitForTimeout(300);
+    assert.deepStrictEqual(await axeCheck(p, "suggest window"), []);
+    await p.focus("#sg-text");
+    await p.keyboard.press("Control+Enter");                        // e.code: works on the Arabic keyboard too
+    await waitFor(p, () => document.getElementById("dlg-title").textContent === "راجع اقتراحك قبل الإرسال", "the preview");
+    const sent = (await p.locator(".sg-sends dt").allTextContents()).map((t) => t.trim());
+    assert.deepStrictEqual(sent, ["اللعبة", "نسخة التعريب", "رقم السطر", "سبب البلاغ", "سبب الاقتراح", "بصمة قصيرة للسطر الحالي", "تصحيحك"]);
+    assert.match(await p.locator(".sg-sends").textContent(), /إملاء أو نحو/);
+    await p.waitForTimeout(300);                                    // the window's short entrance
+    assert.deepStrictEqual(await axeCheck(p, "suggest preview"), []);
+    await p.locator("#dlg-actions button", {hasText: "رجوع وتعديل"}).click();
+    await waitFor(p, () => document.getElementById("sg-text") && document.getElementById("sg-text").value === "لديك {0} رسالة جديدة من <b>القطة</b>", "back with the text kept");
+    await waitFor(p, () => !document.querySelector("#dlg-actions button.primary").disabled, "ready again");
+    await p.click("#dlg-actions button.primary");
+    await waitFor(p, () => document.getElementById("dlg-title").textContent === "راجع اقتراحك قبل الإرسال", "the preview again");
+    await p.locator("#dlg-actions button", {hasText: "تابع إلى صفحة الإرسال"}).click();
+    await waitFor(p, () => /فتحنا صفحة الإرسال/.test(document.getElementById("toasts").textContent), "the toast");
+    await waitFor(p, () => /اقتراحاتي لهذه اللعبة \(5\)/.test(document.getElementById("dbody").textContent), "counted in «اقتراحاتي»");
+    await closeGame(p);
+  },
+  async "«بلّغ عن سطر خاطئ» can carry a suggestion: it goes through the same check and preview"(p) {
+    await openGame(p, "click-the-button");
+    await p.locator('#detail .dsec .acts button[data-act="report-line"]').click();
+    await waitFor(p, () => !!document.getElementById("rl-q"), "the report-line window");
+    await p.fill("#rl-q", "عملات");
+    await waitFor(p, () => document.querySelectorAll("#rl-list input").length === 1, "one line");
+    await p.locator("#rl-list label").first().click();
+    await p.locator(".rl-reasons label", {hasText: "ترجمة خاطئة"}).click();
+    await p.locator(".rl-sg summary").click();
+    assert.strictEqual(await p.inputValue("#rl-sg"), "اجمع 3 عملات لتفتح الباب", "the picked line, to edit");
+    await p.fill("#rl-sg", "اجمع ٣ قطع ذهبية لتفتح الباب");
+    await p.click("#dlg-actions button.primary");
+    await waitFor(p, () => document.getElementById("dlg-title").textContent === "راجع اقتراحك قبل الإرسال", "the preview");
+    assert.match(await p.locator(".sg-new").textContent(), /اجمع 3 قطع ذهبية/, "Arabic-Indic digits written as 0-9");
+    assert.match(await p.locator(".sg-sends").textContent(), /ترجمة خاطئة/, "the report's own reason");
+    await p.click("#dlg-x"); await p.waitForTimeout(150);
+    await closeGame(p);
+  },
+};
+
 const TESTS_HOLD = {
   async "a job the app started by itself shows in the side bar and the status bar"(p) {
     await waitFor(p, () => /تحديث تلقائي لتعريباتك/.test(document.getElementById("jobcard").textContent), "the job card", 15000);
@@ -603,6 +673,7 @@ async function run(tests, extra) {
 (async () => {
   const failed = await run(Object.assign({}, TESTS, TESTS_NEW)) + await run(TESTS2, ["--installed", "", "--no-games", "--app-update"])
     + await run(TESTS_AUTO, ["--installed", "click-the-button", "--update-available", "epic-demo", "--auto-failed"])
+    + await run(TESTS_SUGGEST, ["--installed", "click-the-button", "--suggestions"])
     + await run(TESTS_HOLD, ["--installed", "click-the-button", "--hold-job"])
     + await run(TESTS_BIG, ["--installed", "", "--many", "1000"])
     + await run(TESTS_SIGNED, ["--installed", "click-the-button", "--publisher-key"])

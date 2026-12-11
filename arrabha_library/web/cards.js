@@ -231,11 +231,11 @@ async function reportLine(g) {
     text: "اكتب كلمتين على الأقل من السطر كما ظهر في اللعبة."});
   const reasons = el("fieldset", {class: "rl-reasons"}, el("legend", {text: "ما المشكلة في السطر؟"}),
     ...LINE_REASONS.map(([c, t]) => el("label", {}, el("input", {type: "radio", name: "rl-reason", value: c}), document.createTextNode(" " + t))));
-  let timer = null, seq = 0;
+  let timer = null, seq = 0, lastLines = [];
   const go = () => $("dlg-actions").querySelector(".primary");
   const picked = () => (document.querySelector("input[name=rl-line]:checked") || {}).value || "";
   const reason = () => (document.querySelector("input[name=rl-reason]:checked") || {}).value || "";
-  const sel = {line: "", reason: ""};               // kept here: the window's body is emptied when it closes
+  const sel = {line: "", reason: "", pick: null};    // kept here: the window's body is emptied when it closes
   const ready = () => { sel.line = picked(); sel.reason = reason(); const b = go(); if (b) b.disabled = !(sel.line && sel.reason); };
   const run = async () => {
     const my = ++seq, text = q.value.trim();
@@ -243,9 +243,10 @@ async function reportLine(g) {
     const r = await api("/api/lines", {id: g.id, q: text});
     if (my !== seq) return;
     if (!r.ok) { list.replaceChildren(); status.textContent = r.message_ar || "تعذّر البحث."; ready(); return; }
+    lastLines = r.lines;
     list.replaceChildren(...r.lines.map((x, i) => el("div", {}, el("label", {},
-      el("input", {type: "radio", name: "rl-line", value: x.l, id: "rl-l" + i}),
-      el("bdi", {dir: "auto", class: "rl-ar", text: x.ar}),
+      el("input", {type: "radio", name: "rl-line", value: x.l, id: "rl-l" + i, "data-i": String(i)}),
+      arLine(x.ar, "rl-ar"),                         // suggest.js: tags and placeholders isolated
       x.en ? el("bdi", {dir: "ltr", class: "small soft rl-en", text: x.en}) : null))));
     status.textContent = r.lines.length ? (r.more ? "أول " + r.lines.length + " سطراً. اكتب كلمات أكثر لتضييق البحث." : "اختر السطر الذي رأيته.")
       : "لم نجد سطراً بهذه الكلمات. جرّب كلمات أخرى من السطر نفسه.";
@@ -254,16 +255,35 @@ async function reportLine(g) {
   q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 250); });
   list.addEventListener("change", ready);
   reasons.addEventListener("change", ready);
+  /* «اقترح النص الصحيح أيضاً» (only when the site takes suggestions): the picked line's Arabic to edit; checked and
+     shown before anything is sent (suggest.js) */
+  let sgBox = null, sgText = null, sgFrom = "";
+  if (g.can_suggest) {
+    sgText = el("textarea", {id: "rl-sg", dir: "rtl", lang: "ar", rows: "2", maxlength: "1200", spellcheck: "false", "aria-describedby": "rl-sg-help"});
+    sgBox = el("details", {class: "rl-sg"}, el("summary", {text: "اقترح النص الصحيح أيضاً (اختياري)"}),
+      el("label", {for: "rl-sg", text: "تصحيحك للسطر الذي اخترته"}), sgText,
+      el("p", {class: "small soft", id: "rl-sg-help", text: "نفحصه ونريك ما يُرسل قبل الإرسال. " + SUGGEST_PUBLIC}));
+    list.addEventListener("change", () => {           // the picked line's Arabic, unless he already wrote his own
+      const x = (lastLines || [])[+((document.querySelector("input[name=rl-line]:checked") || {}).dataset || {}).i];
+      if (x && (!sgText.value || sgText.value === sgFrom)) { sgText.value = x.ar; sgFrom = x.ar; }
+      sel.pick = x || null;
+    });
+  }
   const p = dialog("بلّغ عن سطر خاطئ: «" + g.name_ar + "»", [
     el("p", {id: "rl-help", text: "اكتب كلمات رأيتها في السطر الخاطئ داخل اللعبة، ثم اختر السطر والسبب."}),
-    el("label", {for: "rl-q", text: "ابحث في أسطر التعريب المثبّت عندك"}), q, status, list, reasons,
+    el("label", {for: "rl-q", text: "ابحث في أسطر التعريب المثبّت عندك"}), q, status, list, reasons, sgBox,
     el("p", {class: "small soft", text: "البلاغ مجهول: يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك. تفتح صفحة في المتصفح لتضغط فيها «أرسل البلاغ»."})],
     [{text: "إلغاء", value: null}, {text: "تابع إلى صفحة البلاغ", value: "go", cls: "primary"}], {focus: "first"});
   $("dlg").classList.add("wide");
   ready();
   if (await p !== "go") return;
+  const sgVal = sgText ? sgText.value : "";      // a detached box keeps its value
   const line = sel.line, why = sel.reason;
   if (!line || !why) { toast("اختر السطر والسبب أولاً.", true); return; }
+  if (sel.pick && sgVal.trim() && sgVal !== sel.pick.ar) {     // with a suggestion: its own check and preview
+    suggestFlow(g, {mode: "line", line, base: sel.pick.b, cur: sel.pick.ar, text: sgVal, reason: why});
+    return;
+  }
   const r = await api("/api/report_line", {id: g.id, line, reason: why});
   if (!r.ok) { okOrToast(r); return; }
   toast("فتحنا صفحة البلاغ في المتصفح. تأكّد من السبب ثم اضغط «أرسل البلاغ». البلاغ مجهول.");
@@ -420,6 +440,8 @@ function detailPanel(g, st) {
   if (st.source) more.push({text: "افتح مجلد اللعبة", act: "folder", run: () => openFolder(g)});
   if (g.sha256 && g.install === "copy") more.push({text: "المصدر والبصمة", act: "source", run: () => sourceInfo(g)});
   if (g.can_report_line) more.push({text: "بلّغ عن سطر خاطئ", act: "report-line", run: () => reportLine(g)});
+  if (g.can_suggest || g.can_suggest_free) more.push({text: "اقترح تصحيحاً لسطر", act: "suggest", run: () => suggestFlow(g)});
+  if (g.suggestions_n) more.push({text: "اقتراحاتي لهذه اللعبة", act: "my-suggestions", run: () => mySuggestions(g.id)});
   const page = safeHttps(g.page);
   if (page) more.push({text: "شارك هذا التعريب", act: "share", run: () => share(g, page)});
   if (more.length) row2.append(moreMenu(g, more, !first));
@@ -490,7 +512,10 @@ function detailPanel(g, st) {
     const ra = el("div", {class: "acts"});
     if (g.can_rate) ra.append(el("button", {type: "button", "data-act": "rate", text: g.rated ? "غيّر تقييمك" : "قيّم هذا التعريب", onclick: () => rateOne(g)}));
     if (g.can_report_line) ra.append(el("button", {type: "button", "data-act": "report-line", text: "بلّغ عن سطر خاطئ", onclick: () => reportLine(g)}));
+    if (g.can_suggest || g.can_suggest_free) ra.append(el("button", {type: "button", "data-act": "suggest", text: "اقترح تصحيحاً لسطر", onclick: () => suggestFlow(g)}));
     if (ra.childNodes.length) rs.append(ra);
+    if (g.suggestions_n) rs.append(el("p", {class: "small"}, el("button", {type: "button", class: "linkish", "data-act": "my-suggestions",
+      text: "اقتراحاتي لهذه اللعبة (" + g.suggestions_n + ")", onclick: () => mySuggestions(g.id)})));
     out.push(rs);
   }
   if (!facts.length && !g.note_ar && !g.enable_ar) sec.append(el("p", {class: "soft", text: "لا تفاصيل إضافية لهذا التعريب."}));

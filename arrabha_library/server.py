@@ -37,13 +37,14 @@ from . import (
     selfupdate,
     settings,
     storage,
+    suggest,
     transfer,
 )
 from .common import LibraryError, downloads_dir
 
 log = logging.getLogger("arrabha_library")
 WEB = Path(__file__).resolve().parent / "web"
-STATIC = {"core.js", "screens.js", "cards.js", "app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
+STATIC = {"core.js", "screens.js", "cards.js", "suggest.js", "app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
           "fonts/OFL-Lalezar.txt", "fonts/OFL-Mada.txt"}
 CSP = ("default-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -257,6 +258,13 @@ def _card(g: dict, rated: dict | None = None) -> dict:
         out["rated"] = (rated if rated is not None else ratings.rated()).get(g["id"]) == iv
         if linereports.available(g["id"]):             # «بلّغ عن سطر خاطئ»: only when this install has its line index
             out["can_report_line"] = True
+            if STATE.cat and STATE.cat.get("suggest"):  # «اقترح تصحيحاً»: and the catalog says the site takes them
+                out["can_suggest"] = True
+        else:                                           # an older translation: the suggestion as free text
+            out["can_suggest_free"] = True
+    n = suggest.count_for(g["id"])
+    if n:
+        out["suggestions_n"] = n                        # «اقتراحاتي» for this game (this PC only)
     return out
 
 
@@ -761,6 +769,27 @@ def api_post(path: str, body: dict) -> dict:
         url = linereports.report(g["id"], str(body.get("line") or ""), str(body.get("reason") or ""))
         open_external(url)
         return {"ok": True, "url": url}
+    if path in ("/api/suggest_check", "/api/suggest"):   # «اقترح تصحيحاً»: checked here, never only in the page
+        g = STATE.game(gid)
+        if installer.status(g).get("state") not in RATEABLE:
+            raise LibraryError(suggest.NOT_INSTALLED_AR, "not_installed")
+        on = bool((STATE.catalog() or {}).get("suggest"))
+        if path == "/api/suggest_check":
+            c = suggest.check(g, body, on)
+            return {k: v for k, v in c.items() if k not in ("url", "journal")}
+        r = suggest.send(g, body, on, open_external)
+        STATE.invalidate()
+        return r
+    if path == "/api/suggestions":                      # «اقتراحاتي»: kept on this PC; the fate from the installed index
+        names = {x["id"]: x["name_ar"] for x in STATE.catalog().get("games", [])}
+        return suggest.listing(gid, names)
+    if path == "/api/suggestion_send":
+        g = STATE.game(gid)
+        return suggest.resend(g, int(body.get("n") or 0), open_external)
+    if path == "/api/suggestion_forget":
+        suggest.forget(int(body.get("n") or 0))
+        STATE.invalidate()
+        return {"ok": True}
     if path == "/api/heartbeat":                        # also which job runs: one the app started by itself
         j = jobs.busy()                                 # («حدّث تعريباتي وحدك») shows on the page within 10 s
         return {"ok": True, "job": j.view() if j else None}

@@ -238,6 +238,14 @@ def _top_report(data, default: str | None = DEFAULT_REPORT_URL) -> str | None:
     return top or default
 
 
+def suggest_format(data) -> int:
+    """The catalog's top-level ``"line_suggestions": <n>``: the site's report page takes suggestions of format ``n``
+    (1 = suggest.FORMAT). Absent or anything else: 0, «اقترح تصحيحاً» on an indexed line stays hidden. Apps up to
+    1.2.1 ignore the key."""
+    v = data.get("line_suggestions") if isinstance(data, dict) else None
+    return 1 if v == 1 and not isinstance(v, bool) else 0
+
+
 def request_url(name: str, base: str | None = None) -> str:
     """«اطلب تعريب لعبة»: a prefilled GitHub issue with the game-request label on the site repo."""
     title = f"طلب تعريب: {name.strip()[:120]}"
@@ -716,7 +724,8 @@ def _load(src: str) -> dict:
             now = time.strftime("%Y-%m-%d %H:%M")
             _write_cache(src, raw, sig, now)
             res.update(games=games, skipped=skipped, origin="url", updated=now, library=library_notice(data, VERSION),
-                       report_base=_top_report(data), warning_ar=skipped_note_ar(skipped), upcoming=_upcoming(data, games))
+                       report_base=_top_report(data), warning_ar=skipped_note_ar(skipped), upcoming=_upcoming(data, games),
+                       suggest=suggest_format(data))
             return res
         except LibraryError as e:
             log.warning("catalog fetch failed: %s", e)
@@ -726,6 +735,7 @@ def _load(src: str) -> dict:
             games, skipped = parse(data, "cache")
             res.update(games=games, skipped=skipped, origin="cache", updated=str(c.get("fetched_at", "")),
                        library=library_notice(data, VERSION), upcoming=_upcoming(data, games),
+                       suggest=suggest_format(data),
                        warning_ar=f"{why} نعرض آخر نسخة محفوظة من الفهرس. {skipped_note_ar(skipped)}".strip())
         except (OSError, ValueError, KeyError, TypeError, LibraryError) as e:
             if isinstance(e, LibraryError) and e.code == "signature":
@@ -743,7 +753,7 @@ def _load(src: str) -> dict:
         data = _decode(raw)
         games, skipped = parse(data, "file", p.parent)
         res.update(games=games, skipped=skipped, origin="file", library=library_notice(data, VERSION),
-                   warning_ar=skipped_note_ar(skipped), upcoming=_upcoming(data, games),
+                   warning_ar=skipped_note_ar(skipped), upcoming=_upcoming(data, games), suggest=suggest_format(data),
                    updated=time.strftime("%Y-%m-%d %H:%M", time.localtime(p.stat().st_mtime)))
     except OSError:
         res["error_ar"] = UNAVAILABLE_AR
@@ -766,7 +776,8 @@ def load_cached(src: str | None = None) -> dict | None:
         return None
     return {"games": games, "skipped": skipped, "origin": "cache", "updated": str(c.get("fetched_at", "")),
             "warning_ar": skipped_note_ar(skipped), "error_ar": "", "source": src, "library": library_notice(data, VERSION),
-            "stale": True, "upcoming": _upcoming(data, games)}
+            "stale": True, "upcoming": _upcoming(data, games),
+            "suggest": suggest_format(data)}
 
 
 def matches(game: dict, q: str) -> bool:
@@ -776,8 +787,9 @@ def matches(game: dict, q: str) -> bool:
     return q in fold(game.get("name_ar", "")) or q in fold(game.get("name_en", "")) or q in fold(game.get("id", ""))
 
 
-def report_url(game: dict, installed: dict | None = None) -> str:
-    """A prefilled GitHub new-issue link: game name, id, translation version, build id and an empty template.
+def report_url(game: dict, installed: dict | None = None, wrong: str = "", right: str = "", why: str = "") -> str:
+    """A prefilled GitHub new-issue link: game name, id, translation version, build id and an empty template (or, from
+    «اقترح تصحيحاً», the line as the player sees it, his correction and its reason: suggest.py has checked them).
     Never a path, a user name or anything about the PC."""
     j = installed or {}
     title = f"خطأ في ترجمة {game['name_ar']} ({game['name_en']})"
@@ -786,10 +798,8 @@ def report_url(game: dict, installed: dict | None = None) -> str:
         f"المعرّف: {game['id']}",
         f"نسخة التعريب: {j.get('version') or game.get('version', '')}",
         f"build_id: {j.get('build_id') or game.get('build_id', '')}",
+        *([f"سبب الاقتراح: {why}"] if why else []),
         "",
-        "النص الخاطئ:",
-        "",
-        "الصواب:",
-        "",
+        *(["النص الخاطئ:", wrong, "", "الصواب:", right] if wrong or right else ["النص الخاطئ:", "", "الصواب:", ""]),
     ])
     return f"{game['report_url']}?title={quote(title, safe='')}&body={quote(body, safe='')}"

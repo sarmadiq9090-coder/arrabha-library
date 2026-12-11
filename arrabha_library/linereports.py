@@ -11,6 +11,7 @@ ids and the reason code travel; the line's text never leaves this PC. A translat
 has no file: the button is not shown. Reports are anonymous; the site damps floods."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -136,8 +137,13 @@ def search(rows: list[tuple], q: str, limit: int = MAX_RESULTS) -> tuple[list[di
         if all(w in far for w in words) or (fen and all(w in fen for w in words)):
             hits.append((0 if (fq in far or (fen and fq in fen)) else 1, len(ar), i, ar, en))
     hits.sort(key=lambda h: (h[0], h[1], h[2]))
-    out = [{"l": i, "ar": ar, **({"en": en} if en else {})} for _r, _n, i, ar, en in hits[:limit]]
+    out = [{"l": i, "ar": ar, "b": _base(ar), **({"en": en} if en else {})} for _r, _n, i, ar, en in hits[:limit]]
     return out, len(hits) > limit
+
+
+def _base(ar: str) -> str:
+    """suggest.base_of (kept here too: suggest imports this module)."""
+    return hashlib.sha256(ar.encode("utf-8")).hexdigest()[:8]
 
 
 def lines(gid: str, q: str) -> dict:

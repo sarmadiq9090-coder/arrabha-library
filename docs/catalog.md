@@ -13,6 +13,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
 | `library` (top) | object | no | (`signatures` allowed, see "Publisher signatures") `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
+| `line_suggestions` (top) | int | no | `1`: the site takes «اقترح تصحيحاً» on indexed lines (see "Line suggestions") |
 | `upcoming` (top) | array | no | «قريباً»: up to 200 announced translations, NOTHING to download (see "Upcoming") |
 | `keys` (top) | array | no | at most 4 next-key statements `{"type": "next-key", "next": <base64 key>, "next_id": <16 hex>, "date", "signatures"}` (see "Publisher signatures") |
 | `signatures` | array | no | on an entry and on `library`: the publisher's Ed25519 signatures (see "Publisher signatures"). Ignored while the app embeds no publisher key. |
@@ -61,6 +62,47 @@ players who pressed «أخبرني حين تجهز» are told once (the in-app b
 notification). A bad item is skipped (and logged); a bad `upcoming` never affects `games`. Apps up to 1.2.1 ignore
 the key (an unknown top-level key is never an error), so it can be published at any time. `tools/check_catalog.py` fails
 on an item the app would skip.
+
+### Line suggestions («اقترح تصحيحاً لهذا السطر», 1.3.0)
+
+`"line_suggestions": 1` (top level, optional) says the site's `games/report-line/` page takes suggestions of format 1.
+Without it (or with any other value) the app shows «اقترح تصحيحاً» only as free text for translations without
+`arrabha-lines.json` (the prefilled GitHub issue below); with it, also on every line of an installed index. Apps up to
+1.2.1 ignore the key. Publish it only once the site's page and sync handle format 1.
+
+The suggestion travels on the line-report channel and never changes what an older part reads:
+
+1. **Library → page.** The address of a plain report, unchanged (`?id=<game>&v=<version>&l=<line id>&r=<reason>`),
+   plus a fragment the browser never sends to a server: `#sv=1&b=<base>&w=<why>&s=<text>`. `sv` = 1; `b` = the first
+   8 hex digits of sha256 over the UTF-8 bytes of the line's Arabic exactly as in the installed `arrabha-lines.json`
+   (which wording the suggestion replaces: one line id can carry more than one); `w` = optional, one of `meaning`
+   (خطأ في المعنى), `grammar` (إملاء أو نحو), `gender` (مذكر/مؤنث), `english` (كلمة بقيت بالإنجليزية), `context`
+   (لا يناسب المكان), `other` (غير ذلك); `s` = the text, percent-encoded UTF-8. `r` is the reason picked in «بلّغ عن
+   سطر خاطئ», else derived from `w` (`grammar` → `spelling`, `english` → `english`, anything else or none → `wrong`).
+   The whole address is at most 2000 characters. An old page ignores the fragment and sends the plain report.
+2. **Page → form.** The game-name cell stays byte-identical (`@line|<id>|<version>|<line id>|<reason>`, so an old
+   sync still counts the report); the note cell (`entry.731059280`, empty today for `@line` rows) carries
+   `@sg|1|<line id>|<base>|<why or empty>|<text>`. The page must show the text before sending and re-check it (below).
+3. **Sync → public data.** A separate file, `data/line-suggestions.json`, never `line-reports.json` (an old Arrabha
+   rejects that file whole above 2 MiB): `{"format": 1, "updated": "YYYY-MM-DD", "games": {<id>: {<version>: {<line
+   id>: [{"ar": <text>, "base": <8 hex>, "why": <code or "">, "count": <n>}]}}}}`, the same damping as the reports
+   (a burst counts once, per line per day, per game per day), identical texts merged (`count`), at most 3 per line by
+   count, 200 lines per game, 10 versions per game.
+
+**The text's rules** (the app applies them before anything is sent; the page, the sync and Arrabha must apply them
+again, the text being untrusted end to end): NFC; control characters and format characters removed except ZWNJ, ZWJ,
+LRM, RLM and ALM (U+200C, U+200D, U+200E, U+200F, U+061C); a tab becomes a space; line breaks only where the current
+line has them, and the same count; Arabic-Indic digits become 0-9; at most 300 characters and at most twice the line
+plus 40; some Arabic when the line has Arabic; not the line unchanged; every tag / placeholder of the current line
+kept and none added (Arrabha's token rules: rich-text and BBCode tags, `{0}`, `{name}`, `%s`, `%1$s`, `${x}`, `$X$`,
+`\n`, RPG Maker `\N[1]`, Ren'Py `[name]` / `{i}`); every number kept (by value); no `< > { } [ ] \` outside those
+tokens; no link, e-mail, @handle or phone-like number (`popular.py`'s rules). A line whose Arabic is longer than 300
+characters is not offered (report it instead). At most 10 suggestions a day from one PC (`suggestions.json`, which
+also feeds «اقتراحاتي»).
+
+**Free text** (no index): the prefilled GitHub issue of «أبلغ عن خطأ» with `سبب الاقتراح: <reason>` after `build_id`
+and the two fields Arrabha's player reports already read filled in: `النص الخاطئ:` (the line as the player typed it)
+and `الصواب:` (his correction), the same rules applied against the typed line.
 
 ### Allowed hosts
 

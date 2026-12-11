@@ -13,6 +13,8 @@ app-update notice; the other entries stay unsigned («غير موقّع»).
 ``--update-available ID``: that game is installed one version back, so «حدّث» shows (with «ما الجديد»).
 ``--auto-failed``: the automatic update of the ``--update-available`` game is marked as failed («حدّث تعريباتي وحدك»).
 ``--hold-job``: an automatic-update job runs (and never ends) while the demo is up: the running-job card and bar.
+``--suggestions``: «اقتراحاتي» already holds four suggestions for click-the-button (applied, changed, sent, not sent).
+The demo catalog says the site takes suggestions (``"line_suggestions": 1``), so «اقترح تصحيحاً» shows.
 
 Always, on every OS: nothing leaves this demo. Links, folders and steam:// are printed instead of opened, the folder
 dialog answers "cancelled", Windows notifications and the start-with-Windows registry value are not touched, and the
@@ -163,7 +165,8 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
         if gid == "click-the-button":                    # demo only: a translation published with its line index
             files["arrabha-lines.json"] = json.dumps({"kind": "arrabha-lines", "format": 1, "fields": ["id", "ar"], "lines": [
                 ["0123456789ab", "اضغط الزر الأحمر"], ["0123456789ac", "لا تضغط الزر"], ["0123456789ad", "انتهت اللعبة"],
-                ["0123456789ae", "إعدادات الصوت"]]}, ensure_ascii=False).encode("utf-8")
+                ["0123456789ae", "إعدادات الصوت"], ["0123456789af", "لديك {0} رسائل جديدة من <b>القطة</b>"],
+                ["0123456789b0", "اجمع 3 عملات لتفتح الباب"]]}, ensure_ascii=False).encode("utf-8")
         z = cat / f"{gid}.zip"
         with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:
             for n, b in files.items():
@@ -209,7 +212,7 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
     for i in range(many):                                 # a big catalog (speed check): games not on this PC
         games.append(dict(first, id=f"many-{i:04d}", appid=str(999200000 + i), name_ar=f"لعبة رقم {i}",
                           name_en=f"Many Game {i}", detect=[f"Many{i}.exe"]))
-    top = {"version": 1, "games": games, "upcoming": UPCOMING}
+    top = {"version": 1, "games": games, "upcoming": UPCOMING, "line_suggestions": 1}   # the site takes suggestions
     if app_update:
         top["library"] = {"version": "9.9.0", "url": "https://fastkiwi.app/", "sha256": hashlib.sha256(SETUP).hexdigest(),
                           "download": "https://github.com/sarmadiq9090-coder/arrabha-library/releases/download/v9.9.0/"
@@ -247,6 +250,7 @@ def main() -> int:
     ap.add_argument("--update-available", default="", help="install this game one version back («حدّث» shows)")
     ap.add_argument("--auto-failed", action="store_true", help="the automatic update of --update-available failed")
     ap.add_argument("--hold-job", action="store_true", help="an automatic-update job runs while the demo is up")
+    ap.add_argument("--suggestions", action="store_true", help="«اقتراحاتي» holds a few suggestions (each fate)")
     a = ap.parse_args()
     seed = os.urandom(32) if a.publisher_key else None
     p = make(Path(a.dir), a.no_games, a.app_update, a.many, seed)
@@ -318,6 +322,18 @@ def main() -> int:
         if a.auto_failed:
             settings.update(auto_update=True, auto_failed={g["id"]: {
                 "version": g["version"], "message_ar": "انقطع الاتصال أثناء التنزيل.", "date": "2026-12-11"}})
+    if a.suggestions and a.installed == "click-the-button":   # demo only: what this PC suggested before, each fate
+        from arrabha_library import common
+        common.write_json(Path(p["home"]) / "suggestions.json", {"items": [
+            {"n": 1, "kind": "line", "id": "click-the-button", "v": "1.1.0", "l": "0123456789ac", "ar0": "لا تضغط على الزر",
+             "s": "لا تضغط الزر", "w": "grammar", "r": "spelling", "b": "1a2b3c4d", "t": "2026-12-01 18:20", "state": "opened"},
+            {"n": 2, "kind": "line", "id": "click-the-button", "v": "1.1.0", "l": "0123456789ad", "ar0": "انتهت اللعبه",
+             "s": "انتهت الجولة", "w": "meaning", "r": "wrong", "b": "5e6f7a8b", "t": "2026-12-02 21:05", "state": "opened"},
+            {"n": 3, "kind": "line", "id": "click-the-button", "v": "1.2.0", "l": "0123456789ae", "ar0": "إعدادات الصوت",
+             "s": "خيارات الصوت", "w": "context", "r": "wrong", "b": "9c0d1e2f", "t": "2026-12-10 20:40", "state": "opened"},
+            {"n": 4, "kind": "line", "id": "click-the-button", "v": "1.2.0", "l": "0123456789b0", "ar0": "اجمع 3 عملات لتفتح الباب",
+             "s": "اجمع 3 قطع نقدية لتفتح الباب", "w": "", "r": "wrong", "b": "3a4b5c6d", "t": "2026-12-11 09:15",
+             "state": "queued"}]})
     if a.hold_job:                       # a running automatic update (never ends): the job card and the status bar
         def held():
             jobs.step("download")
