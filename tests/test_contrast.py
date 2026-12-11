@@ -4,11 +4,16 @@ import unittest
 from pathlib import Path
 
 CSS = (Path(__file__).resolve().parent.parent / "arrabha_library" / "web" / "style.css").read_text(encoding="utf-8")
-PAIRS = [("ink", "paper"), ("ink", "card"), ("soft", "paper"), ("soft", "card"), ("on-forest", "forest"),
-         ("accent-text", "paper"), ("accent-text", "card"), ("on-lime", "lime"), ("on-sun", "sun"),
-         ("on-rose", "rose"), ("on-mist", "mist"), ("bad", "card"), ("ink", "bad-bg"), ("ink", "ok-bg"),
-         ("cover-ink", "cover-a"), ("cover-ink", "cover-b"), ("card", "bad"), ("soft", "mist"),
-         ("warn-ink", "card"), ("warn-ink", "paper"), ("bad", "paper")]
+PAIRS = [("ink", "bg"), ("ink", "card"), ("ink", "head"), ("ink", "side"), ("muted", "bg"), ("muted", "card"),
+         ("muted", "side"), ("muted", "head"), ("muted", "idle-bg"), ("muted", "accent-soft"), ("accent-text", "bg"),
+         ("accent-text", "card"), ("accent-text", "side"), ("accent-text", "accent-soft"), ("on-accent", "accent"),
+         ("on-go", "go"), ("ok-fg", "ok-bg"), ("run-fg", "run-bg"), ("need-fg", "need-bg"), ("bad-fg", "bad-bg"),
+         ("idle-fg", "idle-bg"), ("ok-fg", "card"), ("ok-fg", "bg"), ("need-fg", "card"), ("need-fg", "bg"),
+         ("run-fg", "card"), ("bad-fg", "card"), ("card", "bad-fg"), ("card", "ink"), ("ink", "accent-soft"),
+         ("ink", "ok-bg"), ("ink", "run-bg"), ("ink", "need-bg"), ("ink", "bad-bg"), ("ink", "idle-bg"),
+         ("cover-ink", "cover-a"), ("cover-ink", "cover-b"), ("toast-fg", "toast-bg")]
+NON_TEXT = [("line", "bg"), ("line", "card"), ("accent", "bg"), ("accent", "card"), ("focus", "bg"), ("focus", "card"),
+            ("go", "card")]          # WCAG 1.4.11: control borders, the focus ring, filled buttons (3:1)
 
 
 def tokens(block: str) -> dict:
@@ -33,4 +38,6 @@ class Contrast(unittest.TestCase):
         for name, t in (("light", light), ("dark", dark)):
             for fg, bg in PAIRS:
                 self.assertGreaterEqual(ratio(t[fg], t[bg]), 4.5, f"{name}: {fg} on {bg} = {ratio(t[fg], t[bg]):.2f}")
-        self.assertGreaterEqual(ratio("#2f3b33", "#eef1ea"), 4.5)      # the idle sticker (fixed colours)
+            for fg, bg in NON_TEXT:
+                self.assertGreaterEqual(ratio(t[fg], t[bg]), 3.0, f"{name}: {fg} on {bg} = {ratio(t[fg], t[bg]):.2f}")
+        self.assertGreaterEqual(ratio("#ffffff", "#13212a"), 4.5)      # the menu-key knob of the before / after slider

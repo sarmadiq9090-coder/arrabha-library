@@ -15,7 +15,8 @@ RUN_NAME = "ArrabhaLibrary"
 DEFAULTS = {"theme": "auto", "font": 0, "download_dir": "", "autostart": False, "guide_done": False,
             "seen_versions": None, "last_open": "", "last_background": "", "known_games": None,
             "alerted": None, "last_version": "", "followed": None, "auto_reapply": False,
-            "rated": None}
+            "rated": None, "followed_ids": None, "auto_update": False, "auto_tried": None, "auto_failed": None,
+            "lang_lookup": True, "list_view": "rows"}
 _LOCK = threading.RLock()
 
 
@@ -55,7 +56,8 @@ def update(**kw) -> dict:
 
 def public(d: dict | None = None) -> dict:
     d = d or load()
-    return {k: d[k] for k in ("theme", "font", "download_dir", "autostart", "guide_done", "auto_reapply")}
+    return {k: d[k] for k in ("theme", "font", "download_dir", "autostart", "guide_done", "auto_reapply", "auto_update",
+                              "lang_lookup", "list_view")}
 
 
 def set_user(body: dict) -> dict:
@@ -83,6 +85,14 @@ def _set_user(body: dict) -> dict:
         d["guide_done"] = bool(body["guide_done"])
     if "auto_reapply" in body:
         d["auto_reapply"] = body["auto_reapply"] is True
+    if "auto_update" in body:                     # «حدّث تعريباتي وحدك» (opt-in, see autoupdate.py)
+        d["auto_update"] = body["auto_update"] is True
+    if "lang_lookup" in body:                     # «حالة العربية»: ask Steam's store about games not in the catalog
+        d["lang_lookup"] = body["lang_lookup"] is True
+    if "list_view" in body:                       # the list as rows or as large covers (the list header's toggle)
+        if body["list_view"] not in ("rows", "covers"):
+            raise LibraryError("قيمة غير صالحة.", "bad_setting")
+        d["list_view"] = body["list_view"]
     if "autostart" in body:
         on = bool(body["autostart"])
         if on:

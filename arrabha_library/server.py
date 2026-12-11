@@ -18,29 +18,33 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import (
     VERSION,
+    autoupdate,
     catalog,
     changes,
     common,
     counts,
     covers,
     diagnostics,
+    exeicon,
     health,
     installer,
     jobs,
     linereports,
+    mygames,
     news,
     popular,
     ratings,
     selfupdate,
     settings,
     storage,
+    suggest,
     transfer,
 )
 from .common import LibraryError, downloads_dir
 
 log = logging.getLogger("arrabha_library")
 WEB = Path(__file__).resolve().parent / "web"
-STATIC = {"core.js", "screens.js", "cards.js", "app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
+STATIC = {"core.js", "screens.js", "cards.js", "suggest.js", "app.js", "style.css", "app.ico", "fonts/lalezar-400.woff2", "fonts/mada-var.woff2",
           "fonts/OFL-Lalezar.txt", "fonts/OFL-Mada.txt"}
 CSP = ("default-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -185,7 +189,23 @@ def open_external(target: str) -> None:
 
 
 def pick_folder(title: str) -> str:
-    """A native folder dialog (PowerShell FolderBrowserDialog, on top). '' when cancelled."""
+    """The folder dialog, '' when cancelled. The modern Windows dialog owned by the app window (picker.py); when it
+    cannot be shown at all, the older one through PowerShell. The callers check the folder as before."""
+    from . import picker, window
+    owner = window.hwnd()
+    if not owner:              # no app window to own it (default browser, demo): the older dialog is always on top
+        return _pick_folder_ps(title)
+    try:
+        return picker.pick_folder(title, owner)
+    except picker.PickerBusy:
+        raise LibraryError("نافذة اختيار المجلد مفتوحة الآن. اختر المجلد منها أو أغلقها أولاً.", "picker_open")
+    except Exception as e:  # noqa: BLE001 - any failure of the new dialog: the old one still works
+        log.info("folder dialog unavailable (%s): the older dialog instead", e)
+    return _pick_folder_ps(title)
+
+
+def _pick_folder_ps(title: str) -> str:
+    """The older folder dialog (PowerShell FolderBrowserDialog, on top). '' when cancelled."""
     ps = ("Add-Type -AssemblyName System.Windows.Forms;"
           "$f=New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
           "$d=New-Object System.Windows.Forms.FolderBrowserDialog;"
@@ -213,7 +233,7 @@ def _from_journal(j: dict) -> dict:
 RATEABLE = ("installed", "disabled", "playing_english", "reverted", "game_updated")
 
 
-def _card(g: dict, rated: dict | None = None) -> dict:
+def _card(g: dict, rated: dict | None = None, sg: dict | None = None) -> dict:
     s = STATE.card_status(g)
     out = {k: g.get(k) for k in ("id", "name_ar", "name_en", "version", "size", "page", "note_ar", "install",
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
@@ -223,7 +243,7 @@ def _card(g: dict, rated: dict | None = None) -> dict:
     if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
         j = installer.load_journal(g["id"]) or {}
         out["changed_at"] = str(j.get("time", ""))[:16].replace("T", " ")   # the last install / update / toggle
-    out["has_cover"] = bool(covers.candidates(g))
+    out["has_cover"] = bool(covers.candidates(g)) or s.get("state") not in ("no_game", "page")   # else its exe icon
     out["status"] = s
     out["mine"] = s.get("state") not in ("no_game", "page")
     out["is_new"] = any(x["id"] == g["id"] and x["kind"] == "new" for x in STATE.whats_new or [])   # «جديد»
@@ -238,6 +258,13 @@ def _card(g: dict, rated: dict | None = None) -> dict:
         out["rated"] = (rated if rated is not None else ratings.rated()).get(g["id"]) == iv
         if linereports.available(g["id"]):             # «بلّغ عن سطر خاطئ»: only when this install has its line index
             out["can_report_line"] = True
+            if STATE.cat and STATE.cat.get("suggest"):  # «اقترح تصحيحاً»: and the catalog says the site takes them
+                out["can_suggest"] = True
+        else:                                           # an older translation: the suggestion as free text
+            out["can_suggest_free"] = True
+    n = (suggest.counts() if sg is None else sg).get(g["id"], 0)
+    if n:
+        out["suggestions_n"] = n                        # «اقتراحاتي» for this game (this PC only)
     return out
 
 
@@ -254,11 +281,13 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
         STATE.app_news = app_news()
     games = [g for g in STATE.games() if catalog.matches(g, q)]
     rated = ratings.rated()
+    sg = suggest.counts()                               # «اقتراحاتي»: one read, not one per game
     bad = installer.corrupt_journals()
     j = jobs.busy()
     return {"version": VERSION, "query": q,
             "catalog": {k: cat.get(k) for k in ("origin", "updated", "warning_ar", "error_ar", "library", "stale")},
             "skipped": len(cat.get("skipped", [])),
+            "upcoming_n": len(cat.get("upcoming") or []),     # «قريباً»: the list itself is /api/upcoming
             "blocked_ar": installer.CORRUPT_AR.format(files="، ".join(bad)) if bad else "",
             "recovered": STATE.recovered,
             "request_url": catalog.REQUEST_URL,
@@ -267,7 +296,9 @@ def api_state(q: str = "", refresh: bool = False) -> dict:
             "news": news.pending(),
             "app_news": STATE.app_news,
             "job": j.view() if j else None,
-            "games": [_card(g, rated) for g in games]}
+            "auto_failed": [dict(x, id=gid, name_ar=next((g["name_ar"] for g in cat["games"] if g["id"] == gid), gid))
+                            for gid, x in sorted(autoupdate.failures(cat["games"]).items())],
+            "games": [_card(g, rated, sg) for g in games]}
 
 
 def app_news() -> list[dict]:
@@ -398,15 +429,65 @@ def update_all(games: list[dict]) -> dict:
         if st.get("state") != "installed" or not st.get("update_available"):
             continue
         if st.get("update_build_differs"):
-            skipped.append({"id": g["id"], "message_ar": f"{g['name_ar']}: التحديث لم يُختبر على إصدار لعبتك، حدّثه من بطاقته بعد التأكيد."})
+            skipped.append({"id": g["id"], "message_ar": f"{g['name_ar']}: التحديث لم يُختبر على إصدار لعبتك، حدّثه من تفاصيله بعد التأكيد."})
             continue
         try:
             r = installer.update(g)
+            if r.get("ok") is not True:                  # an update that did not happen is never reported as done
+                results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {r.get('message_ar') or 'لم يكتمل التحديث.'}"})
+                return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
             results.append({"id": g["id"], "ok": True, "message_ar": f"{g['name_ar']}: {r.get('message_ar', 'تمّ.')}"})
         except LibraryError as e:
             results.append({"id": g["id"], "ok": False, "message_ar": f"{g['name_ar']}: {e.ar}"})
             return {"ok": False, "stopped": True, "results": results, "skipped": skipped}
     return {"ok": True, "stopped": False, "results": results, "skipped": skipped}
+
+
+def cover_for(key: str) -> tuple[bytes, str] | None:
+    """/api/cover/<key>: a catalog entry's picture (covers.py), else the icon of its exe when the game is on this PC;
+    for a game outside the catalog («حالة العربية»: ``steam-<appid>``, ``epic-…``, ``gog-…``) only its exe icon, read
+    on this PC (no request to Steam about a game the catalog does not list: those go through langs.py's limits)."""
+    g: dict | None
+    try:
+        g = STATE.game(key)
+    except LibraryError:
+        g = None
+    if g is not None:
+        got = covers.get(g)
+        if got:
+            return got
+        loc = installer.locate(g)
+        return exeicon.cover(key, Path(loc["dir"]), g.get("detect") or ()) if loc else None
+    x = mygames.find(key)
+    if x is None:
+        raise LibraryError("لم نجد هذه اللعبة في الفهرس. حدّث الصفحة.", "unknown_game")
+    return exeicon.cover(key, Path(x["dir"]))
+
+
+def upcoming_view() -> list[dict]:
+    """The catalog's «قريباً» items for the page, each with ``owned`` (the game is on this PC: Steam appmanifest, Epic
+    / GOG install; read only) and ``followed`` («أخبرني حين تجهز»)."""
+    from . import steam, stores
+    out = []
+    for u in STATE.catalog().get("upcoming") or []:
+        owned = False
+        try:
+            if u["store"] == "steam" and u["appid"]:
+                owned = steam.find_game(u["appid"]) is not None
+            elif u["store"] in ("epic", "gog"):
+                owned = stores.find(u) is not None
+        except OSError:
+            owned = False
+        out.append({**u, "owned": owned, "followed": popular.is_followed(u)})
+    out.sort(key=lambda x: (not x["owned"], x["expected"] or "9999", x["name_en"].lower()))
+    return out
+
+
+def _upcoming_item(uid: str) -> dict:
+    for u in STATE.catalog().get("upcoming") or []:
+        if u["id"] == uid:
+            return u
+    raise LibraryError("لم نجد هذه اللعبة في قائمة «قريباً». حدّث الصفحة.", "unknown_upcoming")
 
 
 def _job(kind: str, gid: str, fn) -> dict:
@@ -416,6 +497,53 @@ def _job(kind: str, gid: str, fn) -> dict:
         finally:
             STATE.invalidate()
     return {"job": jobs.start(kind, gid, run).view()}
+
+
+def _auto_update_job(games: list[dict]) -> dict:
+    """The job body of «حدّث تعريباتي وحدك» while the app is open: one try per due update, the banner, ONE
+    notification for the whole run."""
+    try:
+        res = autoupdate.run(games)
+    finally:
+        STATE.invalidate()
+    items = res["updated"] + res["failed"]
+    if items:
+        news.add_pending(items)
+        threading.Thread(target=news.notify, args=("مكتبة عرّبها", autoupdate.summary_ar(res) + "."), daemon=True).start()
+    text = autoupdate.summary_ar(res)
+    return {"ok": not res["failed"], "message_ar": text + "." if text else "لا تحديثات الآن.", "updated": [x["id"] for x in res["updated"]],
+            "failed": [x["id"] for x in res["failed"]]}
+
+
+def auto_update_tick() -> bool:
+    """While the app is open: start the automatic updates as a job when the setting is on, the catalog in memory was
+    read fresh (never the saved copy shown before the network answered), no other job runs and something is due.
+    True when a job was started. Never raises."""
+    try:
+        if not autoupdate.enabled():
+            return False
+        cat = STATE.cat
+        if cat is None or cat.get("stale") or cat.get("origin") not in ("url", "file") or jobs.busy() is not None:
+            return False
+        games = list(cat["games"])
+        if not autoupdate.due(games):
+            return False
+        jobs.start("auto-update", "", lambda: _auto_update_job(games))
+        return True
+    except LibraryError:                       # «busy»: a job started meanwhile; the next tick tries again
+        return False
+    except Exception:  # noqa: BLE001 - a background courtesy
+        log.exception("auto-update tick failed")
+        return False
+
+
+def auto_update_loop(stop: threading.Event, first_s: float = 120.0, every_s: float = 3600.0) -> None:
+    """A tick two minutes after the start (the page has refreshed the catalog by then), then every hour (the catalog
+    in memory changes only when the page refreshes it; one try per version keeps a failing update from looping)."""
+    wait = first_s
+    while not stop.wait(wait):
+        auto_update_tick()
+        wait = every_s
 
 
 def _reenable_later(gid: str) -> None:
@@ -582,7 +710,14 @@ def api_post(path: str, body: dict) -> dict:
         ids = transfer.parse(str(body.get("text") or ""))
         return {"ok": True, **transfer.plan(ids, STATE.catalog()["games"], installer.status)}
     if path == "/api/follow":                           # «أخبرني حين يصير معرّباً»: kept on this PC, nothing sent
+        if "upcoming" in body:                          # «أخبرني حين تجهز» on a «قريباً» item: followed by its id
+            return {"ok": True, **popular.follow_upcoming(_upcoming_item(str(body.get("upcoming", ""))),
+                                                          body.get("on") is True)}
         return {"ok": True, "followed": popular.follow(str(body.get("name", "")), body.get("on") is True)}
+    if path == "/api/arabic-status":                    # «حالة العربية في كل ألعابي»: known now, the rest fills in
+        return mygames.arabic_status(STATE.catalog()["games"])
+    if path == "/api/upcoming":                         # «قريباً»: announced, nothing to download yet
+        return {"ok": True, "upcoming": upcoming_view()}
     if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification
         j = jobs.JOBS.get(int(body.get("job", 0) or 0))
         if j is None or j.state == "running" or getattr(j, "notified", False):
@@ -635,8 +770,30 @@ def api_post(path: str, body: dict) -> dict:
         url = linereports.report(g["id"], str(body.get("line") or ""), str(body.get("reason") or ""))
         open_external(url)
         return {"ok": True, "url": url}
-    if path == "/api/heartbeat":
+    if path in ("/api/suggest_check", "/api/suggest"):   # «اقترح تصحيحاً»: checked here, never only in the page
+        g = STATE.game(gid)
+        if installer.status(g).get("state") not in RATEABLE:
+            raise LibraryError(suggest.NOT_INSTALLED_AR, "not_installed")
+        on = bool((STATE.catalog() or {}).get("suggest"))
+        if path == "/api/suggest_check":
+            c = suggest.check(g, body, on)
+            return {k: v for k, v in c.items() if k not in ("url", "journal")}
+        r = suggest.send(g, body, on, open_external)
+        STATE.invalidate()
+        return r
+    if path == "/api/suggestions":                      # «اقتراحاتي»: kept on this PC; the fate from the installed index
+        names = {x["id"]: x["name_ar"] for x in STATE.catalog().get("games", [])}
+        return suggest.listing(gid, names)
+    if path == "/api/suggestion_send":
+        g = STATE.game(gid)
+        return suggest.resend(g, int(body.get("n") or 0), open_external)
+    if path == "/api/suggestion_forget":
+        suggest.forget(int(body.get("n") or 0))
+        STATE.invalidate()
         return {"ok": True}
+    if path == "/api/heartbeat":                        # also which job runs: one the app started by itself
+        j = jobs.busy()                                 # («حدّث تعريباتي وحدك») shows on the page within 10 s
+        return {"ok": True, "job": j.view() if j else None}
     if path == "/api/bye":
         LIFE.gone()
         return {"ok": True}
@@ -759,7 +916,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(api_state(q.get("q", [""])[0][:100], q.get("refresh", ["0"])[0] == "1"))
             m = re.fullmatch(r"/api/cover/([a-z0-9][a-z0-9-]{0,63})", u.path)
             if m:
-                got = covers.get(STATE.game(m.group(1)))
+                got = cover_for(m.group(1))
                 if not got:
                     return self.send_json({"ok": False}, 404)
                 return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})

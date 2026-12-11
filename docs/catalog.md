@@ -13,6 +13,8 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
 | `library` (top) | object | no | (`signatures` allowed, see "Publisher signatures") `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
+| `line_suggestions` (top) | int | no | `1`: the site takes «اقترح تصحيحاً» on indexed lines (see "Line suggestions") |
+| `upcoming` (top) | array | no | «قريباً»: up to 200 announced translations, NOTHING to download (see "Upcoming") |
 | `keys` (top) | array | no | at most 4 next-key statements `{"type": "next-key", "next": <base64 key>, "next_id": <16 hex>, "date", "signatures"}` (see "Publisher signatures") |
 | `signatures` | array | no | on an entry and on `library`: the publisher's Ed25519 signatures (see "Publisher signatures"). Ignored while the app embeds no publisher key. |
 | `id` | string | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique (it names the backup folder) |
@@ -46,8 +48,63 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `known_issues_ar` | array | no | up to 20 short strings (≤ 300 chars), shown in a collapsible «مشاكل معروفة» |
 | `enable_ar` | string | no | ≤ 1000 chars: the step the player must take inside the game for the Arabic to show (e.g. «من الإعدادات ← اللغة اختر English»). Shown right after the install and in «التفاصيل». Leave it out when the Arabic shows by itself. |
 | `changes_ar` | array | no | up to 20 short strings (≤ 300 chars): what changed in this translation `version`. Shown before «حدّث» and in the game's status window. |
-| `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
+| `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then (a game found on this PC) the largest icon of its own exe (read as a resource file, never run; `exeicon.py`), then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
+
+### Upcoming («قريباً»)
+
+`"upcoming": [{"id", "name_ar", "name_en", "store", "appid", "note_ar", "expected", "epic_app", "gog_id"}]`: games
+being translated now. `id`, `name_ar`, `name_en`, `store` follow the entry rules (`appid` required for `steam`);
+`note_ar` ≤ 1000 chars, `expected` `YYYY-MM` or `YYYY-MM-DD` (both optional); `epic_app` / `gog_id` only to tell
+whether the player owns the game. Any other key is ignored (an item never carries a download). Give the item the SAME
+`id` the published entry will have: an id that is already an entry in `games` is dropped from «قريباً», and the
+players who pressed «أخبرني حين تجهز» are told once (the in-app banner, and the daily start-with-Windows check's
+notification). A bad item is skipped (and logged); a bad `upcoming` never affects `games`. Apps up to 1.2.1 ignore
+the key (an unknown top-level key is never an error), so it can be published at any time. `tools/check_catalog.py` fails
+on an item the app would skip.
+
+### Line suggestions («اقترح تصحيحاً لهذا السطر», 1.3.0)
+
+`"line_suggestions": 1` (top level, optional) says the site's `games/report-line/` page takes suggestions of format 1.
+Without it (or with any other value) the app shows «اقترح تصحيحاً» only as free text for translations without
+`arrabha-lines.json` (the prefilled GitHub issue below); with it, also on every line of an installed index. Apps up to
+1.2.1 ignore the key. Publish it only once the site's page and sync handle format 1.
+
+The suggestion travels on the line-report channel and never changes what an older part reads:
+
+1. **Library → page.** The address of a plain report, unchanged (`?id=<game>&v=<version>&l=<line id>&r=<reason>`),
+   plus a fragment the browser never sends to a server: `#sv=1&b=<base>&w=<why>&s=<text>`. `sv` = 1; `b` = the first
+   8 hex digits of sha256 over the UTF-8 bytes of the line's Arabic exactly as in the installed `arrabha-lines.json`
+   (which wording the suggestion replaces: one line id can carry more than one); `w` = optional, one of `meaning`
+   (خطأ في المعنى), `grammar` (إملاء أو نحو), `gender` (مذكر/مؤنث), `english` (كلمة بقيت بالإنجليزية), `context`
+   (لا يناسب المكان), `other` (غير ذلك); `s` = the text, percent-encoded UTF-8. `r` is the reason picked in «بلّغ عن
+   سطر خاطئ», else derived from `w` (`grammar` → `spelling`, `english` → `english`, anything else or none → `wrong`).
+   The whole address is at most 2000 characters. An old page ignores the fragment and sends the plain report.
+2. **Page → form.** The game-name cell stays byte-identical (`@line|<id>|<version>|<line id>|<reason>`, so an old
+   sync still counts the report); the note cell (`entry.731059280`, empty today for `@line` rows) carries
+   `@sg|1|<line id>|<base>|<why or empty>|<text>`, where `<text>` is everything after the fifth `|` (it may
+   itself hold `|`, e.g. in `\|`). The page must show the text before sending and re-check it (below); the sync keeps
+   a suggestion only when the note's line id equals the cell's and the cell itself is a valid report.
+3. **Sync → public data.** A separate file, `data/line-suggestions.json`, never `line-reports.json` (an old Arrabha
+   rejects that file whole above 2 MiB): `{"format": 1, "updated": "YYYY-MM-DD", "games": {<id>: {<version>: {<line
+   id>: [{"ar": <text>, "base": <8 hex>, "why": <code or "">, "count": <n>}]}}}}`, the same damping as the reports
+   (a burst counts once, per line per day, per game per day), identical texts merged (`count`), at most 3 per line by
+   count, 200 lines per game, 10 versions per game.
+
+**The text's rules** (the app applies them before anything is sent; the page, the sync and Arrabha must apply them
+again, the text being untrusted end to end): NFC; control characters and format characters removed except ZWNJ, ZWJ,
+LRM, RLM and ALM (U+200C, U+200D, U+200E, U+200F, U+061C); a tab becomes a space; line breaks only where the current
+line has them, and the same count; Arabic-Indic digits become 0-9; at most 300 characters and at most twice the line
+plus 40; some Arabic when the line has Arabic; not the line unchanged; every tag / placeholder of the current line
+kept and none added (Arrabha's token rules: rich-text and BBCode tags, `{0}`, `{name}`, `%s`, `%1$s`, `${x}`, `$X$`,
+`\n`, RPG Maker `\N[1]`, Ren'Py `[name]` / `{i}`); every number kept (by value); no `< > { } [ ] \` outside those
+tokens; no link, e-mail, @handle or phone-like number (`popular.py`'s rules). A line whose Arabic is longer than 300
+characters is not offered (report it instead). At most 10 suggestions a day from one PC (`suggestions.json`, which
+also feeds «اقتراحاتي»).
+
+**Free text** (no index): the prefilled GitHub issue of «أبلغ عن خطأ» with `سبب الاقتراح: <reason>` after `build_id`
+and the two fields Arrabha's player reports already read filled in: `النص الخاطئ:` (the line as the player typed it)
+and `الصواب:` (his correction), the same rules applied against the typed line.
 
 ### Allowed hosts
 
@@ -57,6 +114,14 @@ Steam's image hosts (`shared.` / `cdn.` × `akamai` / `fastly` / `cloudflare` `.
 images (GET, image/* only, ≤ 1 MB). Newer Steam apps keep their header under a hashed folder, so when the plain
 `header.jpg` paths fail the app reads `header_image` from `https://store.steampowered.com/api/appdetails?appids=<appid>&filters=basic`
 (JSON only, the image URL must be on a Steam image host).
+The same `appdetails` endpoint (`filters=basic&l=english`, JSON only, ≤ 4 MiB) answers «حالة العربية في كل ألعابي»:
+for Steam games found on this PC that the catalog does not translate, the app reads `supported_languages` (Arabic
+listed = official Arabic; `Arabic<strong>*</strong>` = with full audio; the store does not separate interface text
+from subtitles). One appid per request and nothing else (no account, no cookie), only when that list is opened, one
+request at a time at least 1.5 s apart, at most 60 an hour, a 30-minute pause after HTTP 429/403; answers are kept
+7 days in `steam-lang.json` (the list works offline from them). Off with the setting «اسأل متجر Steam هل في ألعابي
+عربية رسمية» (`lang_lookup`). Epic / GOG games are "unknown". Covers of games outside the catalog
+(`/api/cover/steam-<appid>`, `epic-…`, `gog-…`) are only their exe icon, read on this PC: no request.
 `api.github.com` is used only to read a release asset's public `download_count` («نُزّل N مرة») when `zip_url`
 is `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` (no token, cached 24 h, hidden on any error).
 

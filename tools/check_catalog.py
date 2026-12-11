@@ -239,6 +239,14 @@ def run(path: Path, download: bool = False, base_dir: Path | None = None, out=No
         if not any(r[0] == d and "duplicate id" in r[3] for r in rows):
             rows.append((d, "?", "FAIL", "duplicate id"))
             fails += 1
+    upcoming, up_skipped = catalog.parse_upcoming(data, [g["id"] for g in games])
+    for s in up_skipped:                             # «قريباً»: the app would drop these announcements
+        rows.append((s["id"] or f"upcoming#{s['index']}", "soon", "FAIL", f"upcoming skipped by the app: {s['reason']}"))
+        fails += 1
+    raw_up = data.get("upcoming") if isinstance(data.get("upcoming"), list) else []
+    for u in raw_up:
+        if isinstance(u, dict) and u.get("id") in {g["id"] for g in games}:
+            warns.append(f"{u['id']}: in upcoming and already a real entry (the app shows the entry only)")
 
     by_index = {}
     valid_i = [i for i in range(min(len(raws), catalog.MAX_GAMES)) if i not in {s["index"] for s in skipped}]
@@ -267,7 +275,7 @@ def run(path: Path, download: bool = False, base_dir: Path | None = None, out=No
             else:
                 rows.append((g["id"], "copy", "OK", summary))
 
-    say(f"Catalog {path}: {len(raws)} entries, {len(games)} valid, origin '{origin}'"
+    say(f"Catalog {path}: {len(raws)} entries, {len(games)} valid, {len(upcoming)} upcoming, origin '{origin}'"
         + (", zips downloaded" if download else ", zips NOT downloaded (use --download)"))
     for x in top:
         say(f"FAIL {x}")
