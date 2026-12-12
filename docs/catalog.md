@@ -182,6 +182,48 @@ A network or cached catalog never accepts a local path.
   more than 8 GiB unpacked, abnormal compression ratios.
 * `اقرأني.txt` at the root is never installed; «نزّل الملف فقط» shows it as the manual steps.
 * Nothing from the zip is ever executed.
+* Its file types follow "File types" below (1.3.3).
+
+### File types (1.3.3)
+
+Checked on every file an entry writes (a `copy` or `mod` zip's files, a `build` entry's `target`) after the checks
+above and before anything is written into the game folder; on a failure the whole install (or update, or «ارجع للنسخة
+السابقة»: checked before the installed version is removed) is refused with «ملف التعريب يحوي برنامجاً أو ملفاً من نوع
+لا نسمح به، فرفضناه ولم نغيّر شيئاً.» (code `file_type`, detail = the path). `tools/check_catalog.py` applies the
+name rules to the files the entry declares (`removal.delete` / `restore`, `oneclick.files`, `target`) with or without
+`--download`, and the loader bytes with `--download`; `tools/make_translation.py` applies both to the zip it makes
+(`arrabha_library/zipcheck.py`, `arrabha_library/loaderpins.py`). The type is the last suffix of the file name; a
+suffix with any non-ASCII character is refused (`.ſcr` upper-cases to `.SCR`), and the suffix is compared lower-cased,
+case-folded and upper-cased.
+
+* **Programs, never** (any kind, any folder): `.exe` `.com` `.scr` `.pif` `.bat` `.cmd` `.msi` `.msp` `.mst` `.ps1`
+  `.psm1` `.psd1` `.ps1xml` `.psc1` `.vbs` `.vbe` `.jse` `.wsf` `.wsh` `.wsc` `.wsb` `.sct` `.hta` `.lnk` `.url`
+  `.scf` `.reg` `.cpl` `.msc` `.inf` `.sys` `.drv` `.ocx` `.jar` `.application` `.appref-ms` `.gadget` `.appx`
+  `.appxbundle` `.msix` `.msixbundle` `.appinstaller` `.chm` `.settingcontent-ms` `.library-ms` `.search-ms` `.xll`
+  `.xbap` `.diagcab` `.pyw` `.pyz` `.pyzw` `.pyc` `.iso` `.img` `.vhd` `.vhdx`.
+* **Code** (`.dll` `.so` `.dylib` `.asi` `.node` `.pyd` `.py` `.pyo` `.rpy` `.rpyc` `.rpym` `.rpymc` `.rpa` `.rvdata`
+  `.rvdata2` `.rxdata` `.js` `.mjs` `.cjs` `.html` `.htm` `.asar` `.lua` `.luac` `.class`): refused, except where the
+  entry's kind needs it. Only `copy` has such places today, the Unity route (BepInEx + XUnity.AutoTranslator, Mono or
+  IL2CPP):
+  * **The loader, pinned.** `winhttp.dll`, `doorstop_config.ini` and `.doorstop_version` at the top, and every file
+    under `BepInEx/core/`, `BepInEx/patchers/`, `dotnet/`, `BepInEx/plugins/XUnity.AutoTranslator/` and
+    `BepInEx/plugins/XUnity.ResourceRedirector/`, must be a file of one of the official releases «عرّبها» installs,
+    at its own path and with its sha256 (`loaderpins.py`: BepInEx 5.4.23.6 win x64, BepInEx 6.0.0-be.793+dbc82f0
+    Unity.IL2CPP win x64, XUnity.AutoTranslator 5.6.3.1 for BepInEx and for BepInEx-IL2CPP; XUnity's online
+    `Translators/` folder is not in the table, so it is refused). Any other file there, or other bytes, is refused.
+  * **The translator's own plugin, not pinned.** A `.dll` anywhere else under `BepInEx/plugins/` (e.g.
+    `BepInEx/plugins/Arrabha.Rtl/Arrabha.Rtl.dll`) is accepted by name only. **It is still code that the game runs**:
+    today it is covered only by the catalog review before an entry is published; a later release covers it with
+    the publisher signature (an entry's signed bytes include its zip's sha256).
+  * **Proxy names, never** outside the pinned table: `version.dll` `dinput8.dll` `winmm.dll` `dxgi.dll` `d3d11.dll`
+    `xinput1_3.dll` `dsound.dll` `winhttp.dll` at any depth (Windows or the game loads them by themselves), and `.asi`.
+  * A `mod` or `build` entry writes no code. A `.dll` anywhere else (e.g. a replaced
+    `Game_Data/Managed/Assembly-CSharp.dll`) is refused.
+* **Not yet:** Ren'Py (`.rpy` / `.rpyc` / `.rpa`), RPG Maker (`.rvdata2` / `.rxdata`, `.js` plugins, `.html`),
+  Electron (`.asar`), Lua or Python: no published translation ships them, so they are refused. The first translation
+  that needs one gets its place (pinned where it is a loader) in a new app release, before its entry is published.
+* Anything else (text, images, fonts, configs, game data files) is allowed as before. A new loader release (a newer
+  BepInEx or XUnity) needs `loaderpins.py` regenerated from its official zip in an app release first.
 
 ## Publisher signatures
 

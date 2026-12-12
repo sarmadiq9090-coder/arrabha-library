@@ -162,7 +162,7 @@ CASES = [
     ("fullwidth backslash", [E("Data＼..＼x.txt", b"fw")], "ok"),
     ("fullwidth dotdot", [E("．．", b"fw")], "ok"),
     ("division slash", [E("..∕..∕evil.txt", b"ds")], "ok"),
-    ("rtl override", [E("Data/evil\u202etxt.exe", b"rtl"), RD], "ok"),
+    ("rtl override", [E("Data/evil\u202etxt.exe", b"rtl"), RD], "file_type"),   # 1.3.3: an .exe under any disguise
     ("zero width dotdot", [E("Data/\u200b..\u200b/x.txt", b"zw")], "ok"),
     ("arabic names", [E("Data/ar/نص.txt", b"ar"), E("Data/اقرأني.txt", b"not the readme"), RD], "ok"),
     ("nul truncates", [E("Data/x.txtZ/../../evil.txt", b"n", raw_name=b"Data/x.txt\0/../../evil.txt")], "ok"),
@@ -369,6 +369,8 @@ class ZipFuzz(LibCase):
         keys = [x.upper() for x in rels]
         parents = {"/".join(k.split("/")[:n]) for k in keys for n in range(1, k.count("/") + 1)}
         if len(set(keys)) != len(keys) or parents & set(keys):
+            bad = True
+        if zipcheck.file_type_problem("copy", rels):        # 1.3.3: a .dll outside BepInEx/ (the Unity route)
             bad = True
         return entries, bad
 

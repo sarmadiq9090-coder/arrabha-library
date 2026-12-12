@@ -1,6 +1,7 @@
-r"""Check a catalog (``arabic-games.json``) before it reaches users: every entry must pass the app's own validation,
-and with ``--download`` every ``copy`` zip (and each of its ``mirrors``) must match its sha256 and size, pass the
-installer's zip safety rules and be fully declared in ``removal`` (docs/catalog.md).
+r"""Check a catalog (``arabic-games.json``) before it reaches users: every entry must pass the app's own validation and
+the installer's file-type rule (on the files it declares), and with ``--download`` every ``copy`` zip (and each of
+its ``mirrors``) must match its sha256 and size, pass the installer's zip safety rules and be fully declared in
+``removal`` (docs/catalog.md).
 
     python tools/check_catalog.py <catalog.json> [--download] [--base-dir DIR]
 
@@ -24,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from arrabha_library import catalog, installer, net  # noqa: E402
+from arrabha_library import catalog, installer, net, zipcheck  # noqa: E402
 from arrabha_library.common import LibraryError  # noqa: E402
 
 
@@ -76,6 +77,18 @@ def warnings_for(g: dict) -> list[str]:
     return w
 
 
+def file_type_failure(game: dict) -> str:
+    """The installer's file-type rule (1.3.3) on the files the entry declares: every file of its zip must be declared,
+    so this needs no download. '' when every file may be written by an entry of this kind."""
+    rem = game.get("removal") or {}
+    files = list(rem.get("delete", [])) + list(rem.get("restore", []))
+    bad = zipcheck.file_type_problem(game["install"], [x for x in files if x != installer.README])
+    if not bad:
+        return ""
+    return (f"file type not allowed for a {game['install']} entry: {bad} (no program ever; code only where the kind "
+            "needs it, docs/catalog.md \"File types\")")
+
+
 def mirrors_of(raw_entry: dict, game: dict) -> tuple[list[str], str]:
     """(mirror URLs other than zip_url, error). Validated here too, in case this app build predates ``mirrors``."""
     mir = raw_entry.get("mirrors", [])
@@ -115,6 +128,9 @@ def check_zip(game: dict, p: Path) -> tuple[list[str], list[str], int]:
         with zipfile.ZipFile(p) as zf:
             members = installer.zip_members(zf, p.stat().st_size)
             names = {installer._member_name(i).lower() for i in zf.infolist() if not i.is_dir()}
+            bad_loader = zipcheck.loader_problem("copy", zipcheck.zip_sums(zf, members, "copy"))
+            if bad_loader:
+                fails.append(f"loader file is not the official release's (pinned sha256): {bad_loader}")
             bad = zf.testzip()
             if bad:
                 fails.append(f"corrupt member (CRC): {bad}")
@@ -284,6 +300,10 @@ def run(path: Path, download: bool = False, base_dir: Path | None = None, out=No
             w = warnings_for(g)
             if w:
                 warns.append(f"{g['id']}: " + "; ".join(w))
+            if g["install"] in catalog.WRITE_KINDS and (bad := file_type_failure(g)):
+                rows.append((g["id"], g["install"], "FAIL", bad))  # refused by the installer before any write
+                fails += 1
+                continue
             if g["install"] in catalog.ONECLICK_KINDS:
                 if not download:
                     rows.append((g["id"], g["install"], "OK", "one-click entry valid (zip not downloaded)"))
