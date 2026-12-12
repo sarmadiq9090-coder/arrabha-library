@@ -145,6 +145,8 @@ class WebSources(unittest.TestCase):
         self.assertRegex(cards, r"يفتح متجر Steam في المتصفح")                   # the Steam fallback, next to its button
         self.assertNotRegex(screens, r'/api/request-game", \{name: x\.name, open: true\}')   # «أريدها أيضاً» asks first
         self.assertEqual(len(re.findall(r'"افتح صفحة التنزيل في المتصفح"', JS["app.js"])), 2)
+        self.assertNotRegex(cards, r"\.append\([^;\n]*\? [^;\n]*: null\)")      # native append() would print «null»
+        self.assertIn("من زر «الإجراءات» اختر «شارك هذا التعريب»", cards)
 
 
 if __name__ == "__main__":

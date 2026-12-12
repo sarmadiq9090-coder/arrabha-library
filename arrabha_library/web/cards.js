@@ -117,7 +117,8 @@ function tile(g) {
   pic.removeAttribute("aria-hidden");
   li.append(pic, el("button", {type: "button", class: "tilelink", "data-act": "open", "aria-current": SEL === g.id ? "true" : null,
     "aria-label": g.name_ar + "، " + s.label + (g.note_ar ? "، ملاحظة المعرّب: " + g.note_ar : ""), onclick: () => openGame(g.id)}, document.createTextNode(g.name_ar)),
-    el("span", {class: "tsub"}, el("span", {class: "st " + s.tone, text: s.label})), g.note_ar ? noteLine(g, "tnote") : null);
+    el("span", {class: "tsub"}, el("span", {class: "st " + s.tone, text: s.label})));
+  if (g.note_ar) li.append(noteLine(g, "tnote"));
   return li;
 }
 
@@ -398,7 +399,7 @@ function detailPanel(g, st) {
     main.append(el("div", {class: "note w pagewhy", "data-note": "no-install"}, el("strong", {text: "لا يمكن تثبيت هذا التعريب من المكتبة بعد"}),
       el("p", {text: "السبب: يُثبَّت بمثبّت خاص أو بإضافة داخل اللعبة، والمكتبة لا تشغّل أي برنامج منزَّل حفاظاً على أمانك. "
         + "كل ما نعرفه عنه معروض هنا في التفاصيل."}),
-      safeHttps(g.page) ? el("p", {class: "small", text: "لتأخذ رابط صفحته إلى جهاز أو صديق: «المزيد» ← «شارك هذا التعريب». ننسخ الرابط ولا نفتح المتصفح."}) : null));
+      safeHttps(g.page) ? el("p", {class: "small", text: "لتأخذ رابط صفحته إلى جهاز أو صديق: من زر «الإجراءات» اختر «شارك هذا التعريب». ننسخ الرابط ولا نفتح المتصفح."}) : null));
   }
   const nt = NOTICE[g.id];
   if (nt) {

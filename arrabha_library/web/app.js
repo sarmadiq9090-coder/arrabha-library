@@ -150,7 +150,7 @@ function render() {
         lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "حدّث الآن (" + size(lib.size) + ")",
           onclick: () => appUpdate(lib)}) : null,
         (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
-        lib.download ? null : el("button", {type: "button", class: "secondary", "data-act": "app-page", text: "افتح صفحة التنزيل في المتصفح",
+        el("button", {type: "button", class: lib.download ? "ghost" : "secondary", "data-act": "app-page", text: "افتح صفحة التنزيل في المتصفح",
           onclick: () => api("/api/open-page", {url: lib.url}).then(okOrToast)}),
         el("div", {class: "progress", "data-progress": APP_JOB, hidden: true}))});
   }
@@ -456,7 +456,7 @@ function settingsPage(body, section) {
       el("div", {class: "acts"},
         lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "حدّث الآن (" + size(lib.size) + ")", onclick: () => appUpdate(lib)}) : null,
         (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
-        lib.download ? null : el("button", {type: "button", class: "ghost", "data-act": "app-page", text: "افتح صفحة التنزيل في المتصفح",
+        el("button", {type: "button", class: "ghost", "data-act": "app-page", text: "افتح صفحة التنزيل في المتصفح",
           onclick: () => api("/api/open-page", {url: lib.url}).then(okOrToast)})),
       el("div", {class: "progress", "data-progress": APP_JOB, hidden: true})));
   } else if (c.origin !== "cache" && !c.error_ar) app.push(el("p", {class: "small soft", text: "لديك أحدث إصدار."}));

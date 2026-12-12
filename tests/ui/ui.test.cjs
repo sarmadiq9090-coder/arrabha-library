@@ -266,7 +266,7 @@ const TESTS = {
   async "a game with no install route: its details in the app, why, the translator's note on the card and in the details, no website button"(p) {
     await page(p, "all");
     const card = p.locator('#lbody .card[data-id="one-million-coins"]');
-    assert.match(await card.locator(".rnote").textContent(), /ملاحظة المعرّب: يُثبَّت بمثبّته الخاص/);
+    assert.match(await card.locator(".rnote, .tnote").textContent(), /ملاحظة المعرّب: يُثبَّت بمثبّته الخاص/);
     const btn = card.locator("button.go, button.tband").first();
     assert.strictEqual(await btn.getAttribute("data-act"), "open");
     assert.match(await btn.textContent(), /التفاصيل/);
