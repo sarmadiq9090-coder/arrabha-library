@@ -86,7 +86,10 @@ function playOne(g) { return api("/api/play", {id: g.id}).then(okOrToast); }
 
 /* the translator's honesty note on the card itself (owner 2026-12-12): two lines at most, the whole text in the details */
 function noteLine(g, cls) {
-  return el("span", {class: cls || "rnote"}, el("strong", {text: "ملاحظة المعرّب: "}), document.createTextNode(g.note_ar));
+  /* aria-hidden: the row's button already says the note in its aria-label (a second, visible-only copy inside the button
+     would make the label differ from its visible text: axe label-content-name-mismatch); on a cover the button holds only
+     the name, so the card's own text line is read as it is */
+  return el("span", {class: cls || "rnote", "aria-hidden": cls ? null : "true"}, el("strong", {text: "ملاحظة المعرّب: "}), document.createTextNode(g.note_ar));
 }
 
 /* a short row: picture, name, one state, one button */
@@ -116,7 +119,7 @@ function tile(g) {
   pic.append(band);
   pic.removeAttribute("aria-hidden");
   li.append(pic, el("button", {type: "button", class: "tilelink", "data-act": "open", "aria-current": SEL === g.id ? "true" : null,
-    "aria-label": g.name_ar + "، " + s.label + (g.note_ar ? "، ملاحظة المعرّب: " + g.note_ar : ""), onclick: () => openGame(g.id)}, document.createTextNode(g.name_ar)),
+    "aria-label": g.name_ar + "، " + s.label, onclick: () => openGame(g.id)}, document.createTextNode(g.name_ar)),
     el("span", {class: "tsub"}, el("span", {class: "st " + s.tone, text: s.label})));
   if (g.note_ar) li.append(noteLine(g, "tnote"));
   return li;

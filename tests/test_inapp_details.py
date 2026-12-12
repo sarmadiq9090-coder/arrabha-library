@@ -80,14 +80,19 @@ class InAppDetails(LibCase):
         self.opener.assert_not_called()
 
     def test_the_external_openers_are_the_documented_ones(self):
-        # every open_external of the server by what it opens: a new one has to be added here on purpose
+        # every open_external of the server by what it opens: a new one has to be added here on purpose. ast.unparse
+        # quotes f-strings differently from one Python to the next, so both sides are compared without quotes / escapes
+        def norm(text: str) -> str:
+            return text.replace("\\", "").replace('"', "'")
+
         found = []
         for n in ast.walk(ast.parse(SERVER_SRC)):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "open_external":
-                found.append(ast.unparse(n.args[0]))
+                found.append(norm(ast.unparse(n.args[0])))
             elif isinstance(n, ast.Call):
-                found += [f"<passed to {ast.unparse(n.func)}>" for a in n.args if isinstance(a, ast.Name) and a.id == "open_external"]
-        self.assertEqual(sorted(found), sorted([
+                found += [f"<passed to {ast.unparse(n.func)}>" for a in n.args
+                          if isinstance(a, ast.Name) and a.id == "open_external"]
+        self.assertEqual(sorted(found), sorted(norm(x) for x in [
             "'windowsdefender://threat/'",                                       # Windows Security (not a web page)
             "f'steam://run/{appid}'", "f'steam://rungameid/{g['appid']}'", "f'steam://store/{g['appid']}'",   # Steam client
             "f'https://store.steampowered.com/app/{g['appid']}/'",              # the store, only when Steam is not installed
@@ -95,7 +100,7 @@ class InAppDetails(LibCase):
             "<passed to selfupdate.run>",                                        # the checked installer / its folder
             "catalog.report_url(g, installer.load_journal(gid))",               # «أبلغ عن خطأ» (GitHub, own account)
             "<passed to suggest.send>", "<passed to suggest.resend>",           # a line suggestion (site page / GitHub)
-            "url", "url", "url", "url",   # a game request, a rating, a line report (our site) and the Library's own release page
+            "url", "url", "url", "url",   # a game request, a rating, a line report (our site), the Library's own release page
         ]))
 
     def test_the_browser_fallback_of_the_window_is_only_when_edge_is_missing(self):
