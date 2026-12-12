@@ -81,7 +81,8 @@ def file_type_failure(game: dict) -> str:
     """The installer's file-type rule (1.3.3) on the files the entry declares: every file of its zip must be declared,
     so this needs no download. '' when every file may be written by an entry of this kind."""
     rem = game.get("removal") or {}
-    bad = zipcheck.file_type_problem(game["install"], list(rem.get("delete", [])) + list(rem.get("restore", [])))
+    files = list(rem.get("delete", [])) + list(rem.get("restore", []))
+    bad = zipcheck.file_type_problem(game["install"], [x for x in files if x != installer.README])
     if not bad:
         return ""
     return (f"file type not allowed for a {game['install']} entry: {bad} (no program ever; code only where the kind "
@@ -127,6 +128,9 @@ def check_zip(game: dict, p: Path) -> tuple[list[str], list[str], int]:
         with zipfile.ZipFile(p) as zf:
             members = installer.zip_members(zf, p.stat().st_size)
             names = {installer._member_name(i).lower() for i in zf.infolist() if not i.is_dir()}
+            bad_loader = zipcheck.loader_problem("copy", zipcheck.zip_sums(zf, members, "copy"))
+            if bad_loader:
+                fails.append(f"loader file is not the official release's (pinned sha256): {bad_loader}")
             bad = zf.testzip()
             if bad:
                 fails.append(f"corrupt member (CRC): {bad}")

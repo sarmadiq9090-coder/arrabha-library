@@ -853,10 +853,13 @@ def api_post(path: str, body: dict) -> dict:
         if not (loc and loc["source"] == "steam" and re.fullmatch(r"[0-9]{1,10}", g.get("appid", ""))):
             raise LibraryError("التشغيل من هنا متاح لألعاب Steam فقط.", "no_play")
         open_external(f"steam://rungameid/{g['appid']}")
-        # 1.3.3: the first «العب» after an install of the translation: the page asks once «قيّم هذا التعريب» (when the
-        # player is back from the game); nothing is sent unless the player then takes the usual rating step
-        ver = str((installer.load_journal(gid) or {}).get("version") or "")
-        if installer.status(g).get("state") == "installed" and ratings.should_ask(g["id"], ver):
+        # 1.3.3: the first «العب» after an install of the translation by this version or later (its journal carries
+        # "rate_prompt"; an install made by 1.3.2 or earlier is never asked): the page asks once «قيّم هذا التعريب»
+        # (when the player is back from the game); nothing is sent unless the player then takes the usual rating step
+        jr = installer.load_journal(gid) or {}
+        ver = str(jr.get("version") or "")
+        if jr.get("rate_prompt") == 1 and installer.status(g).get("state") == "installed" and \
+                ratings.should_ask(g["id"], ver):
             return {"ok": True, "ask_rate": True}
         return {"ok": True}
     if path == "/api/rate_asked":                       # the one prompt was shown: never again for this game

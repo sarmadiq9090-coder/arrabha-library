@@ -21,7 +21,17 @@ from pathlib import Path
 
 from . import catalog, jobs, net, pckbuild, steam, stores, zstd
 from .common import LibraryError, home, is_reparse, path_form, path_too_long, safe_dst, sha256_file, write_json
-from .zipcheck import MAX_FILES, MAX_RATIO, MAX_TOTAL, README, _member_name, check_file_types, zip_members  # noqa: F401 - re-exported
+from .zipcheck import (  # noqa: F401 - re-exported
+    MAX_FILES,
+    MAX_RATIO,
+    MAX_TOTAL,
+    README,
+    _member_name,
+    check_file_types,
+    check_loader,
+    zip_members,
+    zip_sums,
+)
 
 log = logging.getLogger("arrabha_library")
 
@@ -655,6 +665,31 @@ def install(game: dict, confirm_build: bool = False) -> dict:
         return _install(game, confirm_build)
 
 
+def _declared_only(game: dict, members) -> None:
+    declared = {x.lower() for x in game["removal"]["delete"] + game["removal"]["restore"]}
+    extra = sorted(r for r in members if r.lower() not in declared)
+    if extra:
+        raise LibraryError("ملف التعريب يحوي ملفات غير مذكورة في الفهرس، فرفضناه.", "undeclared", ",".join(extra[:20]))
+
+
+def _precheck_zip(game: dict, zpath: Path) -> None:
+    """The verified zip's own checks, read only (nothing extracted): the zip safety rules, every file declared, the
+    file types and the pinned loader files (1.3.3). An update runs them before the installed version is removed."""
+    import zlib
+    if kind(game) == "build":
+        check_file_types("build", [game["oneclick"]["target"]])
+        _read_patch(game, zpath)
+        return
+    try:
+        with zipfile.ZipFile(zpath) as zf:
+            members = zip_members(zf, zpath.stat().st_size)
+            _declared_only(game, members)
+            check_file_types(kind(game), members)
+            check_loader(kind(game), zip_sums(zf, members, kind(game)))
+    except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+        raise LibraryError("ملف التعريب تالف.", "bad_zip", str(e)) from e
+
+
 def _extract(game: dict, with_zip: bool = False):
     """Obtain + verify the zip, check every member, extract into staging/<id>; returns (staging, {rel: sha256})."""
     import zlib
@@ -666,11 +701,7 @@ def _extract(game: dict, with_zip: bool = False):
     try:
         with zipfile.ZipFile(zpath) as zf:
             members = zip_members(zf, zpath.stat().st_size)
-            declared = {x.lower() for x in game["removal"]["delete"] + game["removal"]["restore"]}
-            extra = sorted(r for r in members if r.lower() not in declared)
-            if extra:
-                raise LibraryError("ملف التعريب يحوي ملفات غير مذكورة في الفهرس، فرفضناه.", "undeclared",
-                                   ",".join(extra[:20]))
+            _declared_only(game, members)
             check_file_types(kind(game), members)           # 1.3.3: no program, code only where the kind needs it
             _need_space(staging, sum(i.file_size for i in members.values()))
             written = {}
@@ -688,6 +719,7 @@ def _extract(game: dict, with_zip: bool = False):
                     if getattr(e, "winerror", None) == WIN_VIRUS or isinstance(e, (PermissionError, FileNotFoundError)):
                         raise _av(game["id"], rel, "blocked", str(e)) from e
                     raise
+            check_loader(kind(game), written)               # 1.3.3: the loader files are the official ones (bytes)
     except (zipfile.BadZipFile, zlib.error, EOFError) as e:      # a broken deflate stream is not a BadZipFile
         shutil.rmtree(staging, ignore_errors=True)
         raise LibraryError("ملف التعريب تالف.", "bad_zip", str(e)) from e
@@ -770,7 +802,7 @@ def _install(game: dict, confirm_build: bool) -> dict:
         j = {"format": 1, "id": gid, "state": "installing", "game_dir": str(game_dir), "appid": game.get("appid", ""),
              "source": loc["source"], "build_id": loc["buildid"], "catalog_build_id": game["build_id"], "version": game.get("version", ""),
              "zip_sha256": game["sha256"], "kind": "installed", "added": added, "replaced": replaced, "dirs": dirs,
-             "name_ar": game.get("name_ar", ""), "name_en": game.get("name_en", "")}
+             "name_ar": game.get("name_ar", ""), "name_en": game.get("name_en", ""), "rate_prompt": 1}
         if kind(game) == "mod":
             j.update(install="mod", play_dir=str(play_dir))
         _save(j)
@@ -909,7 +941,7 @@ def _install_build(game: dict) -> dict:
              "source": loc["source"], "build_id": loc["buildid"], "catalog_build_id": game["build_id"],
              "version": game.get("version", ""), "zip_sha256": game["sha256"], "kind": "installed", "install": "build",
              "added": {}, "replaced": {rel: {"sha256": oc["from_sha256"], "written": oc["to_sha256"], "backup": str(b)}},
-             "dirs": [], "name_ar": game.get("name_ar", ""), "name_en": game.get("name_en", "")}
+             "dirs": [], "name_ar": game.get("name_ar", ""), "name_en": game.get("name_en", ""), "rate_prompt": 1}
         _save(j)                                        # durable, before the game folder is touched
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -1454,6 +1486,12 @@ def _update(game: dict, confirm_build: bool) -> dict:
         raise LibraryError(f"بعض النسخ الاحتياطية مفقودة أو تالفة ({_files(bad[:10])})، فلم نغيّر شيئاً.", "backup_bad", ",".join(bad))
     zpath = _obtain_zip(game)                       # download + sha256: the game is not touched yet
     downloaded = not game.get("zip_local")
+    try:
+        _precheck_zip(game, zpath)                  # 1.3.3: a refused file type never costs the installed version
+    except BaseException:
+        if downloaded:
+            zpath.unlink(missing_ok=True)
+        raise
     new = dict(game, zip_local=str(zpath))
     snap = _dir("update-snap") / gid
     _snapshot(j, snap)

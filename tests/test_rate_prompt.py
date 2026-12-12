@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from test_oneclick import OneClickCase
+
 from arrabha_library import installer, ratings, server, settings
 from arrabha_library.common import LibraryError
 from fixtures import LibCase
@@ -52,6 +54,18 @@ class RatePrompt(LibCase):
             server.api_post("/api/rate_asked", {"id": "no-such-game"})
         self.assertFalse(ratings.should_ask("fake-game", "1.0|5"))
 
+    def test_an_install_made_by_an_older_version_is_never_asked(self):
+        installer.install(self.game())
+        j = installer.load_journal("fake-game")
+        self.assertEqual(j["rate_prompt"], 1)                               # stamped at install time
+        del j["rate_prompt"]                                                # as 1.3.2 wrote it
+        installer._save(j)
+        self.assertNotIn("ask_rate", self.play())
+        self.assertEqual(settings.load()["rate_asked"], None)
+        installer.remove("fake-game")
+        installer.install(self.game())                                      # a new install by this version: asked
+        self.assertTrue(self.play()["ask_rate"])
+
     def test_the_memory_is_capped(self):
         settings.update(rate_asked=[f"g{i}" for i in range(ratings.MAX_ASKED)])
         ratings.mark_asked("fake-game")
@@ -66,6 +80,14 @@ class RatePrompt(LibCase):
         for opener in ("/api/rate\"", "open-page", "window.open", "location"):      # the prompt opens nothing itself
             self.assertNotIn(opener, body)
         self.assertNotIn('api("/api/play", {id: g.id}).then(okOrToast)', CARDS)  # every «العب» goes through playOne
+
+
+
+class OneClickStamped(OneClickCase):
+    def test_mod_and_build_installs_carry_the_flag(self):
+        for gid in ("prison-architect", "click-the-button"):
+            installer.install(self.game(gid))
+            self.assertEqual(installer.load_journal(gid)["rate_prompt"], 1, gid)
 
 
 if __name__ == "__main__":

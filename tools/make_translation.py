@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO))
 
 from arrabha_library import catalog  # noqa: E402
 from arrabha_library.common import LibraryError, path_form  # noqa: E402
-from arrabha_library.zipcheck import README, file_type_problem, zip_members  # noqa: E402
+from arrabha_library.zipcheck import README, file_type_problem, loader_problem, zip_members, zip_sums  # noqa: E402
 
 PLACEHOLDER = "https://github.com/OWNER/REPO/releases/download/TAG/FILE.zip"
 DEFAULT_README = ("تعريب {name} إلى العربية.\n"
@@ -94,6 +94,7 @@ def check(entry: dict, zpath: Path) -> list[str]:
     try:
         with zipfile.ZipFile(zpath) as zf:
             members = zip_members(zf, zpath.stat().st_size)
+            loader = loader_problem("copy", zip_sums(zf, members, "copy"))
     except LibraryError as e:
         return [f"zip refused: {e.code}: {e.detail}"]
     declared = {x.lower() for x in g["removal"]["delete"] + g["removal"]["restore"]}
@@ -102,6 +103,8 @@ def check(entry: dict, zpath: Path) -> list[str]:
     if bad:
         problems.append(f"file type the app never installs here: {bad} (no program; code only where the game's loader "
                         "needs it, docs/catalog.md \"File types\")")
+    if loader:
+        problems.append(f"loader file is not the official release's (use the BepInEx / XUnity release as it is): {loader}")
     if not entry["detect"]:
         problems.append("add --detect (a file or folder only the game has, e.g. Game.exe or Game_Data/)")
     return problems
