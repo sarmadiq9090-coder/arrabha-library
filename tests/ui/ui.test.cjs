@@ -613,6 +613,7 @@ const TESTS2 = {
     await waitFor(p, () => document.getElementById("dlg").open && /تحديث البرنامج/.test(document.getElementById("dlg-title").textContent),
       "check now", 15000);
     assert.ok((await dlgState(p)).buttons.some((b) => /^حدّث الآن/.test(b)), JSON.stringify(await dlgState(p)));
+    assert.match(await p.textContent("#dlg"), /ثم نشغّل مثبّته ونغلق المكتبة/);   // the official release: started for the player
     await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
     await p.locator('#banners [data-act="appupdate"]').click();   // one press: the demo never really starts the file
     await waitFor(p, () => /يُثبَّت التحديث الآن/.test(document.body.textContent), "started and closed", 15000);

@@ -671,6 +671,10 @@ class AppUpdateButton(LibCase):
         js = (REPO / "arrabha_library" / "web" / "screens.js").read_text(encoding="utf-8")
         for t in ("/api/app-check", "/api/app-update-run", "appClosing()"):
             self.assertIn(t, js)
+        # the check's dialog says what will happen: started for the player only when can_run, else its folder opened
+        say = js[js.index("async function appCheck"):js.index("function appClosing")]
+        self.assertIn("r.can_run ?", say)
+        self.assertIn("ثم نفتح مجلده لتشغّل مثبّته بنفسك", say)
 
 
 if __name__ == "__main__":

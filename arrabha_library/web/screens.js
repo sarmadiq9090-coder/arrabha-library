@@ -180,7 +180,9 @@ async function appCheck() {
   if (!r || !r.ok) { toast((r && r.message_ar) || "تعذّر التحقق من وجود إصدار أحدث الآن. لم نغيّر شيئاً.", true); return; }
   if (r.latest) { toast(r.message_ar); return; }
   const lib = r.library;
-  const body = [el("p", {text: r.message_ar + (lib.download ? " ننزّله ونتحقق من بصمته، ثم نشغّل مثبّته ونغلق المكتبة. تعريباتك المثبّتة تبقى كما هي." : " نزّله من صفحته الرسمية.")})];
+  const body = [el("p", {text: r.message_ar + (!lib.download ? " نزّله من صفحته الرسمية."
+    : r.can_run ? " ننزّله ونتحقق من بصمته، ثم نشغّل مثبّته ونغلق المكتبة. تعريباتك المثبّتة تبقى كما هي."
+    : " ننزّله ونتحقق من بصمته، ثم نفتح مجلده لتشغّل مثبّته بنفسك. تعريباتك المثبّتة تبقى كما هي.")})];
   if ((lib.changes_ar || []).length) body.push(...changesList([{version: lib.version, items: lib.changes_ar}]));
   const v = await dialog("تحديث البرنامج", body, [{text: "لاحقاً", value: false},
     lib.download ? {text: "حدّث الآن (" + size(lib.size) + ")", value: "go", cls: "primary"} : {text: "افتح صفحة التنزيل", value: "page", cls: "primary"}],
