@@ -642,6 +642,18 @@ class AppUpdateButton(LibCase):
                 server.api_post("/api/app-update-run", {})
         self.assertEqual(list(selfupdate.folder().glob("*.exe")), [])
 
+    def test_cut_downloads_of_older_versions_are_removed(self):
+        self.feed("9.0.0")
+        selfupdate.folder().mkdir(parents=True)
+        old = ["ArrabhaLibrary-Setup-8.0.0.exe", "ArrabhaLibrary-Setup-8.0.0.exe.part",
+               "ArrabhaLibrary-Setup-8.0.0.exe.part.json"]
+        for n in old:
+            (selfupdate.folder() / n).write_bytes(b"left by an older cut download")
+        with mock.patch.object(selfupdate.net, "fetch_file", side_effect=self.fetch(SETUP)), \
+                mock.patch.object(server, "_job", side_effect=lambda kind, gid, fn: fn()):
+            server.api_post("/api/app-update", {})
+        self.assertEqual(sorted(p.name for p in selfupdate.folder().iterdir()), ["ArrabhaLibrary-Setup-9.0.0.exe"])
+
     def test_only_the_official_release_is_started(self):
         for dl, runs in ((DL, True), (DL.replace("/v9.0.0/", "/v8.0.0/"), False),
                          (DL.replace("sarmadiq9090-coder/arrabha-library", "sarmadiq9090-coder/other"), False),

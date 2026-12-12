@@ -89,8 +89,9 @@ def download(lib: dict | None) -> dict:
     lib = _need(lib)
     dst = target(lib)
     folder().mkdir(parents=True, exist_ok=True)
-    for old in folder().glob("ArrabhaLibrary-Setup-*.exe"):
-        if old.name != dst.name:
+    keep = {dst.name, dst.name + ".part", dst.name + ".part.json"}     # a cut download of this version resumes
+    for old in folder().glob("ArrabhaLibrary-Setup-*"):            # older versions, and their cut downloads
+        if old.name not in keep and old.is_file():
             old.unlink(missing_ok=True)
     if not ready(lib):
         installer._need_space(folder(), lib["size"] * 2)
