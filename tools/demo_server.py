@@ -268,6 +268,7 @@ def main() -> int:
         news,
         popular,
         ratings,
+        selfupdate,
         server,
         settings,
         steam,
@@ -303,12 +304,13 @@ def main() -> int:
             return json.dumps({appid: {"success": False}}).encode()
         return json.dumps({appid: {"success": True, "data": {"supported_languages": answers[appid]}}}).encode()
     langs.fetch = demo_lang
-    if seed:                             # demo only: the throwaway key, and the fake installer is never started
+    # demo only: the fake installer is never started, signed or not
+    selfupdate.start_installer = lambda path: print(f"demo: would start {Path(path).name}", flush=True)
+    if seed:                             # demo only: the throwaway key
         import base64
 
-        from arrabha_library import ed25519, selfupdate
+        from arrabha_library import ed25519
         catalog.PUBLISHER_PUBKEYS = (base64.b64encode(ed25519.public_key(seed)).decode(),)
-        selfupdate.start_installer = lambda path: print(f"demo: would start {Path(path).name}", flush=True)
     fake_list = popular.clean({"updated": "2026-12-09", "requests": [   # demo only: the requests list is not fetched
         {"name": "Hollow Knight: Silksong", "count": 12, "latest": "2026-12-09"},
         {"name": "Cat Mail Co.", "count": 4, "latest": "2026-12-01"},

@@ -1,12 +1,17 @@
 """The app's own update, from the catalog's "library" notice (docs/catalog.md): download the installer into the data
-folder (``app-update/``), check its size and sha256, then either start it (only when the notice carries a valid
-publisher signature, ``catalog.library_notice`` -> ``signed``: its download, size and sha256 then come from the
-owner's key, not from the host alone) or open its folder for the user to start it.
-The installer is started only by an explicit press, and the app closes itself right after."""
+folder (``app-update/``), check its size and sha256, then either start it or open its folder for the user to start it.
+
+It is started by the app (1.3.2, :func:`can_run`) when the notice carries a valid publisher signature
+(``catalog.library_notice`` -> ``signed``), or, while the app embeds no publisher key, when its download is this
+app's OWN installer on the project's official releases (:data:`OFFICIAL`: the Library repo's GitHub release of
+exactly that version) and the file matches the notice's size and sha256. Anything else: the folder is opened.
+This is the one exe the app ever starts (a translation's file never is), only after an explicit press, checked again
+right before, and the app closes itself right after. :func:`check` is «تحقّق من وجود إصدار أحدث»."""
 from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
 from . import catalog, installer, jobs, net
@@ -16,6 +21,12 @@ log = logging.getLogger("arrabha_library")
 NO_UPDATE_AR = "لا يوجد إصدار أحدث من المكتبة الآن."
 NO_FILE_AR = "لم ننزّل التحديث بعد، أو حُذف. نزّله مرة أخرى."
 BAD_AR = "ملف التحديث لا يطابق بصمته في الفهرس، فحذفناه ولم نشغّله."
+LATEST_AR = "لديك أحدث إصدار ({version})."
+NEWER_AR = "يوجد إصدار جديد {version}."
+OFFLINE_AR = "تعذّر التحقق من وجود إصدار أحدث الآن (هل الإنترنت مقطوع؟). لم نغيّر شيئاً، وحاول لاحقاً."
+# the Library's own releases: https://github.com/<owner>/arrabha-library/releases/download/v<X.Y.Z>/ArrabhaLibrary-Setup-<X.Y.Z>.exe
+OFFICIAL = re.compile(r"^https://github\.com/sarmadiq9090-coder/arrabha-library/releases/download/"
+                      r"v(\d{1,6}\.\d{1,6}\.\d{1,6})/ArrabhaLibrary-Setup-(\d{1,6}\.\d{1,6}\.\d{1,6})\.exe$")
 
 
 def folder() -> Path:
@@ -29,10 +40,32 @@ def target(lib: dict) -> Path:
     return folder() / f"ArrabhaLibrary-Setup-{v}.exe"
 
 
+def official(lib: dict | None) -> bool:
+    """The download is this app's own installer of exactly the notice's version, on the Library's GitHub releases."""
+    m = OFFICIAL.match(str((lib or {}).get("download") or ""))
+    return bool(m and m.group(1) == m.group(2) == (lib or {}).get("version"))
+
+
 def can_run(lib: dict | None) -> bool:
-    """Start the installer for the user only when the notice (and so its download, size and sha256) is signed by the
-    publisher key the app embeds (``catalog.PUBLISHER_PUBKEYS``); an unsigned notice: the user starts the file."""
-    return bool(lib and lib.get("signed") is True)
+    """Start the checked installer for the user: a notice signed by the publisher key the app embeds
+    (``catalog.PUBLISHER_PUBKEYS``), or, while no key is embedded, an :func:`official` download. Else the user
+    starts the file. (The size and sha256 are checked before either, every time.)"""
+    if not isinstance(lib, dict):
+        return False
+    return lib.get("signed") is True or (not catalog.PUBLISHER_PUBKEYS and official(lib))
+
+
+def check(cat: dict) -> dict:
+    """«تحديث البرنامج» → the answer for a catalog just read again from the network: {ok, latest, version,
+    message_ar[, library]}. A cached or failed catalog: ok False, «تعذّر التحقق…» (nothing changed)."""
+    from . import VERSION
+    if cat.get("origin") not in ("url", "file") or cat.get("error_ar"):
+        return {"ok": False, "code": "network", "message_ar": OFFLINE_AR}
+    lib = cat.get("library")
+    if not lib:
+        return {"ok": True, "latest": True, "version": VERSION, "message_ar": LATEST_AR.format(version=VERSION)}
+    return {"ok": True, "latest": False, "version": lib["version"], "library": lib, "can_run": can_run(lib),
+            "message_ar": NEWER_AR.format(version=lib["version"])}
 
 
 def _need(lib: dict | None) -> dict:

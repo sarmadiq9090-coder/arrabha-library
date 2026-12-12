@@ -164,16 +164,18 @@ class AppUpdate(LibCase):
             self.assertEqual(n["download"], "", bad)              # the banner stays, without the download
         self.assertIsNone(catalog.library_notice({"library": self.notice()}, "9.0.0"))
 
-    def fake_fetch(self, body):
+    def fake_fetch(self, body, want=DL):
         def f(url, dest, cap, sha256):
-            self.assertEqual(url, DL)
+            self.assertEqual(url, want)
             Path(dest).write_bytes(body)
             return Path(dest)
         return f
 
     def test_download_then_open_folder_when_unsigned(self):
-        lib = catalog.library_notice({"library": self.notice()}, VERSION)
-        with mock.patch.object(selfupdate.net, "fetch_file", side_effect=self.fake_fetch(SETUP)):
+        # 1.3.2: an unsigned notice is started only for the Library's own official release; anything else: the folder
+        other = "https://github.com/someone/arrabha-library/releases/download/v9.0.0/ArrabhaLibrary-Setup-9.0.0.exe"
+        lib = catalog.library_notice({"library": self.notice(download=other)}, VERSION)
+        with mock.patch.object(selfupdate.net, "fetch_file", side_effect=self.fake_fetch(SETUP, other)):
             r = selfupdate.download(lib)
         self.assertTrue(r["ok"])
         self.assertFalse(r["can_run"])

@@ -206,6 +206,31 @@ def check_download(game: dict, raw_entry: dict, tmp: Path) -> tuple[list[str], l
     return fails, notes, summary
 
 
+def check_oneclick(game: dict, tmp: Path) -> tuple[list[str], str]:
+    """(failures, summary) for a mod / build entry (1.3.2 "oneclick"): the zip as the installer reads it."""
+    p, why = obtain(game, game["zip_url"], tmp, 0)
+    if why or p is None:
+        return [f"zip_url: {why}"], ""
+    try:
+        if game["install"] == "build":
+            pt = installer._read_patch(game, p)
+            return [], f"{game['size']} bytes, patch of {pt.op_count} steps over {len(pt.sources)} source(s)"
+        with zipfile.ZipFile(p) as zf:
+            members = installer.zip_members(zf, p.stat().st_size)
+        want = set(game["removal"]["delete"])
+        f = [f"zip file(s) not in oneclick.files: {', '.join(sorted(set(members) - want)[:10])}"] if set(members) - want else []
+        if want - set(members):
+            f.append(f"oneclick.files not in the zip: {', '.join(sorted(want - set(members))[:10])}")
+        return f, f"{game['size']} bytes, {len(members)} files"
+    except LibraryError as e:
+        return [f"refused by the installer ({_err(e)})"], ""
+    except (zipfile.BadZipFile, OSError, EOFError) as e:
+        return [f"not a readable zip ({type(e).__name__})"], ""
+    finally:
+        if p.parent == tmp:
+            p.unlink(missing_ok=True)
+
+
 def run(path: Path, download: bool = False, base_dir: Path | None = None, out=None) -> int:
     out = out or sys.stdout
     say = lambda s="": print(s, file=out)  # noqa: E731
@@ -259,6 +284,16 @@ def run(path: Path, download: bool = False, base_dir: Path | None = None, out=No
             w = warnings_for(g)
             if w:
                 warns.append(f"{g['id']}: " + "; ".join(w))
+            if g["install"] in catalog.ONECLICK_KINDS:
+                if not download:
+                    rows.append((g["id"], g["install"], "OK", "one-click entry valid (zip not downloaded)"))
+                    continue
+                print(f"... {g['id']}: downloading and checking", file=sys.stderr, flush=True)
+                f, summary = check_oneclick(g, tmp)
+                fails += bool(f)
+                rows.append((g["id"], g["install"], "FAIL" if f else "OK", f[0] if f else summary))
+                rows += [("", "", "", x) for x in f[1:]]
+                continue
             if g["install"] != "copy":
                 rows.append((g["id"], g["install"], "OK", "page only"))
                 continue

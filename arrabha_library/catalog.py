@@ -173,6 +173,10 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
         return None, "bad build_id"
     out["build_id"] = str(bid) if bid is not None else ""
     if inst == "page":
+        if "oneclick" in g:                     # 1.3.2: a page entry the app itself can install (an older app ignores it)
+            why = _oneclick(g["oneclick"], out, origin, base_dir)
+            if why:                             # never fatal: the entry stays a page entry («افتح صفحته»)
+                log.warning("catalog entry %s: oneclick ignored: %s", gid, why)
         return out, ""
     if store == "steam" and not out["build_id"] and not out["tested_builds"]:
         return None, "a steam copy entry needs build_id or tested_builds"
@@ -227,6 +231,111 @@ def validate_entry(g, origin: str, base_dir: Path | None) -> tuple[dict | None, 
         clean[k] = [x.replace("\\", "/") for x in v]
     out["removal"] = clean
     return out, ""
+
+
+# ---------------------------------------------------------------- one-click installs of page entries (1.3.2)
+# "oneclick" on an entry whose "install" stays "page" (so apps up to 1.3.1, which skip any other "install" value and
+# ignore unknown fields, keep showing «افتح صفحته»). Kinds (docs/catalog.md "One-click installs"):
+#   mod    the zip's single folder goes into the game's own per-user mods folder, one this app knows by name
+#          (KNOWN_MODS_DIRS: never a path the catalog makes up); the player then turns it on in the game's menu
+#   build  the zip holds a patch over the player's OWN game file (pckbuild.py): the new file is built from it, only
+#          when the file has exactly from_sha256 (one Steam build), never anything run
+# An invalid "oneclick" leaves the entry a page entry (logged), never skipped.
+ONECLICK_KINDS = ("mod", "build")
+WRITE_KINDS = ("copy", *ONECLICK_KINDS)          # entries that write files: signatures, «غير موقّع», the cut-off
+KNOWN_MODS_DIRS: dict[str, tuple[str, ...]] = {
+    # as written in the catalog -> the folders under %LOCALAPPDATA% (the last one is the mods folder itself)
+    "%LOCALAPPDATA%/Introversion/Prison Architect/mods": ("Introversion", "Prison Architect", "mods"),
+}
+BUILD_FORMATS = ("ctbar1",)
+MAX_BUILD_FILE = 2 << 30
+_PLAIN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$")
+
+
+def _zip_source(oc: dict, origin: str, base_dir: Path | None) -> tuple[dict, str]:
+    """{zip_url[, zip_local], sha256, size} of a oneclick zip, or ({}, reason). Same rules as a copy entry's zip."""
+    out: dict[str, Any] = {}
+    zurl = oc.get("zip_url")
+    if net.allowed_url(zurl):
+        out["zip_url"] = zurl
+    elif origin == "file" and isinstance(zurl, str) and not path_form(zurl) and base_dir is not None:
+        out["zip_url"] = zurl
+        out["zip_local"] = str(Path(base_dir).joinpath(*zurl.replace("\\", "/").split("/")))
+    else:
+        return {}, "zip_url must be https on an allowed host"
+    if str(zurl).lower().split("?", 1)[0].endswith(".exe"):
+        return {}, "zip_url must not be an .exe"
+    sha, size = oc.get("sha256"), oc.get("size")
+    if not isinstance(sha, str) or not _HEX64.match(sha):
+        return {}, "bad sha256"
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_ZIP:
+        return {}, "bad size"
+    out.update(sha256=sha.lower(), size=size)
+    return out, ""
+
+
+def _oneclick(oc, out: dict, origin: str, base_dir: Path | None) -> str:
+    """Turn the clean page entry ``out`` into a "mod" or "build" entry from its raw "oneclick"; '' or the reason."""
+    if not isinstance(oc, dict):
+        return "not an object"
+    kind = oc.get("kind")
+    if kind not in ONECLICK_KINDS:
+        return "kind must be one of " + "/".join(ONECLICK_KINDS)
+    if out["store"] != "steam" or not out["appid"]:
+        return "a steam entry only"
+    src, why = _zip_source(oc, origin, base_dir)
+    if why:
+        return why
+    spec: dict[str, Any] = {"kind": kind}
+    if kind == "mod":
+        md, folder, files = oc.get("mods_dir"), oc.get("folder"), oc.get("files")
+        if md not in KNOWN_MODS_DIRS:
+            return "mods_dir is not a mods folder this app knows"
+        if not isinstance(folder, str) or not _PLAIN_NAME.match(folder) or path_form(folder):
+            return "bad folder"
+        if not isinstance(files, list) or not 0 < len(files) <= 10000 or any(
+                not isinstance(x, str) or path_form(x) or not x.replace("\\", "/").startswith(folder + "/") for x in files):
+            return "files: 1-10000 plain paths inside the folder"
+        files = [x.replace("\\", "/") for x in files]
+        if len({x.lower() for x in files}) != len(files):
+            return "files: duplicates"
+        dirs = sorted({"/".join(f.split("/")[:k]) for f in files for k in range(1, f.count("/") + 1)},
+                      key=lambda d: (d.count("/"), d))
+        spec.update(mods_dir=md, folder=folder)
+        removal = {"delete": files, "dirs": dirs, "restore": []}
+    else:
+        fmt, target, member = oc.get("format"), oc.get("target"), oc.get("patch")
+        if fmt not in BUILD_FORMATS:
+            return "format must be one of " + "/".join(BUILD_FORMATS)
+        if not isinstance(target, str) or path_form(target) or "/" in target or "\\" in target:
+            return "target: a file name at the top of the game folder"
+        if not isinstance(member, str) or path_form(member) or "/" in member:
+            return "patch: the patch's name inside the zip"
+        for k in ("from_sha256", "to_sha256"):
+            if not isinstance(oc.get(k), str) or not _HEX64.match(oc[k]):
+                return f"bad {k}"
+        for k in ("from_size", "to_size"):
+            v = oc.get(k)
+            if not isinstance(v, int) or isinstance(v, bool) or not 0 < v <= MAX_BUILD_FILE:
+                return f"bad {k}"
+        if oc["from_sha256"].lower() == oc["to_sha256"].lower():
+            return "from_sha256 equals to_sha256"
+        if not out["build_id"]:
+            return "a build entry needs build_id (the Steam build the patch was made from)"
+        spec.update(format=fmt, target=target, patch=member, from_sha256=oc["from_sha256"].lower(),
+                    to_sha256=oc["to_sha256"].lower(), from_size=oc["from_size"], to_size=oc["to_size"])
+        removal = {"delete": [], "dirs": [], "restore": [target]}
+    out.update(src, install=kind, oneclick=spec, mirrors=[], patches=[], removal=removal)
+    return ""
+
+
+def demote_to_page(e: dict) -> dict:
+    """A oneclick entry back to the page entry it is for apps up to 1.3.1 («افتح صفحته»)."""
+    if e.get("install") in ONECLICK_KINDS:
+        for k in ("oneclick", "zip_url", "zip_local", "sha256", "size", "mirrors", "patches"):
+            e.pop(k, None)
+        e["install"], e["removal"] = "page", {"delete": [], "dirs": [], "restore": []}
+    return e
 
 
 def _top_report(data, default: str | None = DEFAULT_REPORT_URL) -> str | None:
@@ -560,10 +669,12 @@ class _SeenSigned:
             log.warning("signed-seen.json unreadable, starting empty: %s", e)
 
     def apply(self, e: dict, state: str) -> tuple[dict | None, str]:
-        gid, copy = e["id"], e["install"] == "copy"
+        gid, copy = e["id"], e["install"] in WRITE_KINDS        # mod / build write files too
         if state == "bad":
             return None, REASON_BAD_SIG
         if state == "unsigned":
+            if copy and REQUIRE_SIGNED and e["install"] in ONECLICK_KINDS and gid not in self.data:
+                e, copy = demote_to_page(e), False      # still its page, as for apps up to 1.3.1
             if copy and REQUIRE_SIGNED:
                 return None, REASON_UNSIGNED
             if gid in self.data:

@@ -12,7 +12,7 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 |---|---|---|---|
 | `version` (top) | int | yes | format version; this app supports `1` |
 | `games` (top) | array | yes | the entries below (at most 2000) |
-| `library` (top) | object | no | (`signatures` allowed, see "Publisher signatures") `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (only when the catalog is **signed**; unsigned, it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
+| `library` (top) | object | no | (`signatures` allowed, see "Publisher signatures") `{"version": "1.2.0", "url": "https://fastkiwi.app/...", "sha256": "<64 hex>", "download": "https://github.com/.../ArrabhaLibrary-Setup-1.2.0.exe", "size": 31457280, "changes_ar": ["..."]}`: when the version (SemVer) is newer than the app's, a banner links to `url`. With `download` (https `.exe` on an allowed host) + `size` (bytes, ≤ 300 MiB) + `sha256`, the banner also offers «نزّل التحديث»: the app downloads it into its data folder (`app-update\`), checks size and sha256, and on the user's press starts it and closes (1.3.2: when the notice is publisher-signed, or, while the app embeds no publisher key, when `download` is exactly `https://github.com/sarmadiq9090-coder/arrabha-library/releases/download/v<version>/ArrabhaLibrary-Setup-<version>.exe` of the notice's own `version`; otherwise it opens the folder and the user starts the file). `changes_ar` (≤ 20 strings ≤ 300): «ما الجديد فيه». |
 | `line_suggestions` (top) | int | no | `1`: the site takes «اقترح تصحيحاً» on indexed lines (see "Line suggestions") |
 | `upcoming` (top) | array | no | «قريباً»: up to 200 announced translations, NOTHING to download (see "Upcoming") |
 | `keys` (top) | array | no | at most 4 next-key statements `{"type": "next-key", "next": <base64 key>, "next_id": <16 hex>, "date", "signatures"}` (see "Publisher signatures") |
@@ -23,7 +23,8 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `appid` | digits | steam: yes | Steam app id (`appmanifest_<appid>.acf`) |
 | `build_id` | digits | steam copy: yes | the Steam build the translation was tested on. Another build on the PC: install only after an explicit confirm. |
 | `version` | string | no | translation version; a change offers «تحديث للتعريب متاح» to installed users |
-| `install` | `copy` \| `page` | yes | `copy`: the app installs the zip; `page`: only «افتح الصفحة» |
+| `install` | `copy` \| `page` | yes | `copy`: the app installs the zip; `page`: only «افتح الصفحة» (unless `oneclick`, 1.3.2) |
+| `oneclick` | object | no | on a `page` entry only: the app installs it itself, see "One-click installs". Apps up to 1.3.1 ignore it and keep «افتح صفحته». |
 | `page` | URL | yes | https page on an allowed host |
 | `note_ar` | string | no | honest note shown on the card (≤ 2000 chars) |
 | `zip_url` | URL | copy: yes | https on an allowed host (see below) |
@@ -50,6 +51,46 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `changes_ar` | array | no | up to 20 short strings (≤ 300 chars): what changed in this translation `version`. Shown before «حدّث» and in the game's status window. |
 | `cover` | URL | no | card image (https, allowed host). Default: Steam's store header for `appid` (`shared.akamai.steamstatic.com`, then `cdn.akamai.steamstatic.com`), then the first `shots[].after`, then (a game found on this PC) the largest icon of its own exe (read as a resource file, never run; `exeicon.py`), then a styled title block. Images are fetched by the app's own server (`/api/cover/<id>`; image/* only, ≤ 1 MB, cached 7 days), never bundled. |
 | `report_url` | URL | no | `https://github.com/<owner>/<repo>/issues/new` for «أبلغ عن خطأ في الترجمة» (default: the FastKiwi site repo). The prefilled issue carries only the game name, id, translation version and build id. |
+
+### One-click installs (`oneclick`, 1.3.2)
+
+Two translations are not a zip of game files: a mod that lives in the game's own per-user mods folder (Prison
+Architect), and a game file built from the player's own copy (Click the Button). Their entries keep `"install":
+"page"` (apps up to 1.3.1 skip an entry with any other `install` value, and ignore unknown fields, so they keep showing
+«افتح صفحته»), and carry `oneclick`, which 1.3.2 reads. An invalid `oneclick` is logged and the entry stays a page
+entry; it is never skipped. `oneclick` is inside the signed bytes of the entry; once publisher keys are embedded, a
+`mod` / `build` entry is marked «غير موقّع» like a `copy` one, and after the cut-off an unsigned one falls back to its
+page.
+
+Common fields: `kind` (`mod` | `build`), `zip_url` (same rules as a copy zip, never an `.exe`), `sha256`, `size`. The
+zip is downloaded and checked exactly like a copy zip (allowed hosts, size cap, sha256, the zip safety rules). The
+entry must be `steam` with an `appid`; only a Steam copy found through its appmanifest is installed into.
+
+**`mod`**: `mods_dir` names a mods folder the app knows (`catalog.KNOWN_MODS_DIRS`; today only
+`%LOCALAPPDATA%/Introversion/Prison Architect/mods`): the catalog cannot point anywhere else. `folder` is the zip's one
+top folder (a plain name) and `files` lists every file in the zip, each under `folder/` (anything else in the zip is
+refused). The journal's root is the game's settings folder (`%LOCALAPPDATA%\Introversion\Prison Architect`), so a
+`mods` folder the app had to create is journaled and removed again; the game folder itself is only read (the process
+check: the game and Steam must be closed, as for a copy). The settings folder missing (the game was never run) is the
+state `first_run` («شغّل اللعبة مرة واحدة…»); a `folder` already in the mods folder without our journal is `elsewhere`
+(never written over). The player then turns the mod on inside the game: put that step in `enable_ar` (shown right after
+the install). Tests and real checks: `ARRABHA_LIBRARY_MODS_BASE` replaces `%LOCALAPPDATA%` for these folders.
+
+**`build`**: `format` (`ctbar1`, `arrabha_library/pckbuild.py`), `patch` (its name inside the zip; the zip may also hold
+a `*LICENSE.txt`, nothing else), `target` (a file name at the top of the game folder), `from_sha256` / `from_size` (the
+game file the patch was made from: one Steam build, `build_id`), `to_sha256` / `to_size` (the file it builds). The app
+reads the patch (never runs anything), checks its header against these four values, and installs only when `target` has
+exactly `from_sha256`: any other file, whatever the appmanifest says, is refused before any write («نسخة اللعبة عندك لا
+تطابق…»), with no «install anyway». It decodes the compressed entries the patch copies from out of the player's file
+(pure-Python zstd, `arrabha_library/zstd.py`; each decoded buffer checked against its sha256 in the patch), builds the
+new file in memory and checks `to_sha256`, then backs up the original into `backups/<id>/` (checked), writes the journal
+and replaces the file through a checked temp copy, like any install; removal puts the original back only while the file
+is still the one we wrote. `target` already equal to `to_sha256` without our journal (the published installer was used)
+is `elsewhere`: left alone, the player is told how to remove it that way.
+
+For both kinds the page offers install, check («افحص التعريب»), update (remove, then install the new version, the old
+one put back on failure) and removal; disable, play-in-English, the previous version, repair, adopt and download-only are
+refused (`not_for_kind`).
 
 ### Upcoming («قريباً»)
 

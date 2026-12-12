@@ -312,7 +312,10 @@ class SignedNotice(LibCase):
             self.assertFalse(selfupdate.can_run(self.parsed(self.notice())))                       # unsigned: shown, not run
             self.assertIsNone(self.parsed(dict(signed, size=len(SETUP) + 1)))                       # bad: ignored entirely
             self.assertIsNone(self.parsed(sign(self.notice())))                                     # an ENTRY signature
-        self.assertFalse(selfupdate.can_run(self.parsed(signed)), "no key embedded: never started by the app")
+        # 1.3.2: with no key embedded, the app starts its OWN official release (size + sha256 checked); nothing else
+        self.assertTrue(selfupdate.can_run(self.parsed(signed)), "no key embedded: the official release runs")
+        other = DL.replace("/sarmadiq9090-coder/", "/someone-else/")
+        self.assertFalse(selfupdate.can_run(self.parsed(dict(self.notice(), download=other))))
         for x in (None, {}, {"signed": "yes"}, {"signed": 1}):
             self.assertFalse(selfupdate.can_run(x))
 

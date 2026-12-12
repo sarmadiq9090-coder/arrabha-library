@@ -17,6 +17,9 @@ const PILL = {
   hand_installed: ["warn", "warn", "مثبّت يدوياً"],
   playing_english: ["idle", "idle", "تُلعب بالإنجليزية الآن"],
   other_mods: ["warn", "warn", "تعديلات أخرى في اللعبة"],
+  first_run: ["warn", "warn", "شغّل اللعبة مرة أولاً"],
+  elsewhere: ["warn", "warn", "مثبّت بطريقة أخرى"],
+  wrong_build: ["warn", "warn", "نسخة اللعبة لا تناسبه"],
 };
 const TONE = {ok: "k", warn: "w", bad: "b", idle: "i"};
 const INSTALLED = ["installed", "disabled", "game_updated", "reverted", "playing_english"];
@@ -39,7 +42,8 @@ function stateOf(g) {
 /* «تحتاج انتباهك»: something to do or to look at before playing in Arabic */
 function needsYou(g) {
   const st = g.status || {};
-  return !!st.update_available || !!st.check_ar || ["reverted", "game_updated", "unfinished", "other_mods", "hand_installed"].includes(st.state);
+  return !!st.update_available || !!st.check_ar || ["reverted", "game_updated", "unfinished", "other_mods", "hand_installed",
+    "first_run", "elsewhere"].includes(st.state);
 }
 
 /* ---------------------------------------------------------------- pictures: every game shows one */
@@ -332,7 +336,8 @@ async function updateOne(g, st, confirmed) {
     for (const c of g.changes_ar) ul.append(el("li", {text: c}));
     body.push(el("h3", {text: "ما الجديد في هذه النسخة"}), ul);
   } else body.push(el("p", {class: "small soft", text: "لم يذكر المعرّب ما تغيّر في هذه النسخة."}));
-  body.push(el("p", {class: "small soft", text: "نحتفظ بالنسخة الحالية، فإن لم تعجبك الجديدة اختر «ارجع للنسخة السابقة». أغلق اللعبة قبل المتابعة."}));
+  body.push(el("p", {class: "small soft", text: g.oneclick ? "نزيل النسخة الحالية ثم نثبّت الجديدة، وإن تعذّر ذلك نُرجعها كما كانت. أغلق اللعبة قبل المتابعة."
+    : "نحتفظ بالنسخة الحالية، فإن لم تعجبك الجديدة اختر «ارجع للنسخة السابقة». أغلق اللعبة قبل المتابعة."}));
   const ok = await dialog("تحديث تعريب «" + g.name_ar + "»", body, [{text: "لاحقاً", value: false}, {text: "حدّث الآن", value: true, cls: "primary"}]);
   if (ok) runJob("/api/update", g, {confirm_build: confirmed()});
 }
@@ -371,7 +376,7 @@ function detailPanel(g, st) {
   const af = autoFailed(g);
   if (af && st.update_available) main.append(el("div", {class: "note w"}, el("strong", {text: "تعذّر التحديث التلقائي إلى النسخة " + af.version}),
     el("p", {text: (af.message_ar || "") + " حدّثه بنفسك من هنا؛ النسخة المثبّتة باقية كما هي."})));
-  if (st.message_ar) main.append(el("div", {class: "note " + (["hand_installed", "other_mods"].includes(st.state) || st.gamepass ? "w" : "b")}, el("p", {text: st.message_ar})));
+  if (st.message_ar) main.append(el("div", {class: "note " + (["hand_installed", "other_mods", "first_run", "elsewhere", "wrong_build"].includes(st.state) || st.gamepass ? "w" : "b")}, el("p", {text: st.message_ar})));
   if (st.check_ar) main.append(el("div", {class: "note b"}, el("p", {text: st.check_ar}),
     st.update_available && S.settings && S.settings.auto_update
       ? el("p", {text: "لذلك لم نحدّثه تلقائياً: افحصه أولاً، أو حدّثه بنفسك إن كنت تعرف ما تغيّر."}) : null));
@@ -583,7 +588,8 @@ function actionsFor(g, st, confirmed) {
   const dl = {text: "نزّل الملف فقط", act: "download", run: () => downloadOnly(g)};
   const dlTo = {text: "نزّل الملف إلى مجلد أختاره", act: "download-to", run: () => downloadOnly(g, true)};
   if (g.install === "page") return {primary: page, more: []};
-  if (g.offline) { dl.hidden = true; dlTo.hidden = true; }
+  const one = !!g.oneclick;            // a mod / a file built from the player's copy: install, check, update, remove only
+  if (g.offline || one) { dl.hidden = true; dlTo.hidden = true; }
   const install = {text: "ثبّت التعريب", act: "install", run: () => precheckThenInstall(g, confirmed)};
   const remove = {text: "أزل التعريب", act: "remove", danger: true, run: () => removeOne(g)};
   const verify = {text: "افحص التعريب", act: "verify", run: () => verifyOne(g)};
@@ -614,12 +620,21 @@ function actionsFor(g, st, confirmed) {
       else primary = st.can_play ? play : verify;
       if (primary !== verify) more.push(verify);
       if (st.can_play && primary !== play) more.push(play);
+      if (one) { more.push(rate, report, page, remove); break; }
       if (st.can_play) more.push({text: "العب بالإنجليزية هذه المرة", act: "english", run: () => playEnglish(g)});
       more.push(disable);
       more.push(st.previous_version
         ? {text: "ارجع للنسخة السابقة (" + st.previous_version + ")", act: "rollback", run: () => rollbackVersion(g, st)}
         : {text: "ارجع للنسخة السابقة", act: "rollback", disabled: "لا توجد نسخة سابقة محفوظة"});
       more.push(rate, report, page, remove);
+      break;
+    case "first_run":                     // the game's settings folder (where its mods folder lives) is not made yet
+      primary = {text: "أعد الفحص", act: "recheck", run: () => load({refresh: true})};
+      more.push(page);
+      break;
+    case "elsewhere":                     // already there, put by its own installer or by hand: never written over
+    case "wrong_build":                   // not the game file the patch is for: nothing is changed
+      more.push(page);
       break;
     case "disabled":
       primary = enable; more.push(rate, page, remove);

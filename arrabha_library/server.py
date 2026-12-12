@@ -239,6 +239,8 @@ def _card(g: dict, rated: dict | None = None, sg: dict | None = None) -> dict:
                                  "store", "quality_ar", "toggle_hint", "build_id", "known_issues_ar", "tested_builds",
                                  "removal", "scope", "added", "translator", "date", "lines", "reviewed_pct",
                                  "zip_url", "sha256", "offline", "changes_ar", "appid", "enable_ar", "signed")}
+    if g.get("install") in catalog.ONECLICK_KINDS:     # the page shows the simple set of actions for these
+        out["oneclick"] = g["install"]
     out["shots"] = [{"caption_ar": x.get("caption_ar", "")} for x in g.get("shots") or []]   # images: /api/shot
     if s.get("state") in ("installed", "disabled", "game_updated", "reverted", "playing_english"):
         j = installer.load_journal(g["id"]) or {}
@@ -355,9 +357,23 @@ def precheck(g: dict) -> dict:
         add("game", False, "لم نجد اللعبة على هذا الحاسوب.", "ثبّت اللعبة من Steam أو اضغط «حدّد مجلد اللعبة».")
         return {"ok": True, "ready": False, "checks": checks}
     add("game", True, "وجدنا اللعبة على هذا الحاسوب.")
+    kind = installer.kind(g)
     tested = g.get("tested_builds") or ([g["build_id"]] if g.get("build_id") else [])
     m = installer.build_match(g, loc)
-    if m is True:
+    if kind == "build":                       # one exact game file, by its sha256: no "install anyway"
+        oc = g["oneclick"]
+        pck = Path(loc["dir"]) / oc["target"]
+        try:
+            cur = installer.sha256_file(pck) if pck.is_file() and pck.stat().st_size in (oc["from_size"], oc["to_size"]) else ""
+        except OSError:
+            cur = ""
+        if cur == oc["from_sha256"]:
+            add("build", True, f"ملف اللعبة مطابق للنسخة التي صُنع لها التعريب (Steam build {g.get('build_id', '')}).")
+        elif cur == oc["to_sha256"]:
+            add("build", False, installer.BUILT_THERE_AR)
+        else:
+            add("build", False, installer.WRONG_BUILD_AR.format(build=g.get("build_id", "")))
+    elif m is True:
         add("build", True, f"متوافق مع إصدار لعبتك ({loc['buildid']}).")
     elif m is False:
         add("build", None, f"لم يُختبر على إصدار لعبتك ({loc['buildid']}). اختُبر على: {'، '.join(tested)}.",
@@ -384,8 +400,21 @@ def precheck(g: dict) -> dict:
         else:
             add("running", True, "اللعبة مغلقة.")
     need = int(g.get("size") or 0) * 3 + (200 << 20)          # the zip, its unpacked copy and the backups, roughly
+    game_dir = Path(loc["dir"])
+    rels = list((g.get("removal") or {}).get("delete") or []) + list((g.get("removal") or {}).get("restore") or [])
+    if kind == "build":                                       # the built file, its staging copy and the backup
+        need = g["oneclick"]["to_size"] * 2 + g["oneclick"]["from_size"] + (200 << 20)
+    elif kind == "mod":                                       # the game's own mods folder, not the game folder
+        root, mods_name = installer.mod_root(g)
+        st = installer.status(g)
+        if st["state"] in ("first_run", "elsewhere"):
+            add("mods", False, st["message_ar"])
+            return {"ok": True, "ready": False, "checks": checks}
+        add("modsdir", True, "وجدنا مجلد إعدادات اللعبة، فيه نضع الإضافة.")
+        game_dir = root
+        rels = [mods_name + "/" + r for r in rels]
     try:
-        free = min(installer._space(Path(loc["dir"])), installer._space(installer.home()))
+        free = min(installer._space(game_dir), installer._space(installer.home()))
         if free < need:
             add("space", False, f"المساحة غير كافية: متاح {free >> 20} ميغابايت ونحتاج نحو {need >> 20}.",
                 "احذف ملفات لا تحتاجها من القرص ثم اضغط «أعد الفحص».")
@@ -393,8 +422,6 @@ def precheck(g: dict) -> dict:
             add("space", True, f"مساحة القرص كافية ({free >> 30} غيغابايت متاحة).")
     except OSError:
         add("space", None, "تعذّر قياس مساحة القرص.")
-    game_dir = Path(loc["dir"])
-    rels = list((g.get("removal") or {}).get("delete") or []) + list((g.get("removal") or {}).get("restore") or [])
     denied = _not_writable(game_dir, rels)
     if denied:
         add("write", False, "لا نملك صلاحية الكتابة في مجلد اللعبة (" + denied + ").",
@@ -407,7 +434,9 @@ def precheck(g: dict) -> dict:
         add("paths", False, f"مسار بعض ملفات التعريب طويل جداً على ويندوز ({longest} حرفاً، والحد {MAX_PATH_CHARS}).",
             "انقل اللعبة إلى مكتبة Steam بمسار أقصر (مثل D:\\SteamLibrary) ثم اضغط «أعد الفحص».")
     mods = installer.other_mods(g, loc)
-    if mods:
+    if kind in ("mod", "build"):
+        pass                                                  # their own states and checks above say it
+    elif mods:
         add("mods", False, "في مجلد اللعبة تعديلات أخرى: " + "، ".join(mods) + ".",
             "أزلها، أو اطلب من Steam «التحقق من سلامة ملفات اللعبة»، ثم اضغط «أعد الفحص».")
     elif installer.hand_installed(g, loc):
@@ -690,6 +719,8 @@ def api_post(path: str, body: dict) -> dict:
     if path == "/api/app-changes":
         return {"ok": True, "version": VERSION,
                 "changes": [{"version": v, "items": list(x)} for v, x in changes.APP_CHANGES]}
+    if path == "/api/app-check":                        # «تحديث البرنامج»: read the catalog again, say what is there
+        return selfupdate.check(STATE.catalog(refresh=True))
     if path == "/api/app-update":
         lib = STATE.catalog().get("library")
         selfupdate._need(lib)
