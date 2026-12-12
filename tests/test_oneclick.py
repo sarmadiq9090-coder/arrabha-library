@@ -318,6 +318,24 @@ class ModInstall(OneClickCase):
         self.assertEqual(c.exception.code, "elsewhere")
         self.assertEqual(tree(self.local), before)
 
+    def test_installed_then_the_entry_becomes_a_page_entry_can_still_be_removed(self):
+        before = tree(self.local)
+        installer.install(self.game("prison-architect"))
+        e = self.pa_entry()
+        del e["oneclick"]                                           # a later catalog drops it: a plain page entry
+        self.replace(e)
+        server.STATE.__init__()
+        card = {g["id"]: g for g in server.api_state()["games"]}["prison-architect"]
+        self.assertEqual((card["install"], card["oneclick"], card["status"]["state"]), ("mod", "mod", "installed"))
+        self.assertEqual((card["name_ar"], card["page"]), (e["name_ar"], e["page"]))
+        self.assertEqual(server.STATE.game("prison-architect")["install"], "mod")
+        with mock.patch.object(server, "_job", side_effect=lambda kind, gid, fn: fn()):
+            self.assertTrue(server.api_post("/api/remove", {"id": "prison-architect"})["ok"])
+        self.assertEqual(tree(self.local), before)
+        server.STATE.__init__()
+        card = {g["id"]: g for g in server.api_state()["games"]}["prison-architect"]
+        self.assertEqual(card["install"], "page")                   # nothing installed: its page again
+
     def test_game_or_steam_running_is_refused(self):
         g = self.game("prison-architect")
         before = tree(self.local)

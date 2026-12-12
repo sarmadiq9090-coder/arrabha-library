@@ -108,9 +108,12 @@ class State:
         """The catalog's games, plus installed translations the catalog does not list (offline, or removed from
         the catalog): built from their journals so disable / enable / remove / play still work."""
         cat = self.catalog()["games"]
+        good, _bad = installer.scan_journals()
+        # an installed translation whose entry is now a page entry (e.g. its "oneclick" was dropped or is invalid):
+        # still its journal's card, so «أزل التعريب» keeps working (with the entry's name and page)
+        cat = [_from_journal(good[g["id"]], g) if g.get("install") == "page" and g["id"] in good else g for g in cat]
         ids = {g["id"] for g in cat}
         extra = []
-        good, _bad = installer.scan_journals()
         for gid, j in sorted(good.items()):
             if gid not in ids:
                 extra.append(_from_journal(j))
@@ -220,14 +223,19 @@ def _pick_folder_ps(title: str) -> str:
         return ""
 
 
-def _from_journal(j: dict) -> dict:
+def _from_journal(j: dict, page: dict | None = None) -> dict:
+    """A card for an installed translation from its journal (``page``: its catalog page entry, for name and page)."""
     steam_game = j.get("source", "steam") == "steam" and str(j.get("appid", "")).isdigit()
-    return {"id": j["id"], "name_ar": j.get("name_ar") or j["id"], "name_en": j.get("name_en") or "",
+    inst = j.get("install") if j.get("install") in catalog.ONECLICK_KINDS else "copy"
+    out = {"id": j["id"], "name_ar": j.get("name_ar") or j["id"], "name_en": j.get("name_en") or "",
             "store": "steam" if steam_game else "other", "appid": str(j.get("appid", "") or ""),
-            "install": "copy", "version": j.get("version", ""), "page": catalog.REQUEST_URL.rsplit("/games/", 1)[0] + "/",
+            "install": inst, "version": j.get("version", ""), "page": catalog.REQUEST_URL.rsplit("/games/", 1)[0] + "/",
             "note_ar": "", "detect": [], "shots": [], "sha256": j.get("zip_sha256", ""), "size": 0,
             "removal": {"delete": [], "dirs": [], "restore": []}, "build_id": j.get("catalog_build_id", ""),
             "tested_builds": [], "offline": True}
+    if page:
+        out.update({k: page[k] for k in ("name_ar", "name_en", "page", "note_ar", "shots", "cover") if page.get(k)})
+    return out
 
 
 RATEABLE = ("installed", "disabled", "playing_english", "reverted", "game_updated")
