@@ -145,13 +145,13 @@ function render() {
   if (c.warning_ar) bs.push({cls: "warn", text: c.warning_ar});
   if (c.library) {
     const lib = c.library;
-    bs.push({text: "الإصدار " + lib.version + " من «مكتبة عرّبها» متاح الآن." + (lib.download ? "" : " نزّله من صفحته الرسمية."),
+    bs.push({text: "الإصدار " + lib.version + " من «مكتبة عرّبها» متاح الآن." + (lib.download ? "" : " لا نستطيع تنزيله والتحقق منه من داخل البرنامج، فصفحته الرسمية تُفتح في المتصفح."),
       button: el("span", {class: "bbtns"},
         lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "حدّث الآن (" + size(lib.size) + ")",
           onclick: () => appUpdate(lib)}) : null,
         (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
-        el("button", {type: "button", class: lib.download ? "ghost" : "secondary", text: "افتح صفحة التنزيل",
-          onclick: () => api("/api/open-page", {url: lib.url})}),
+        lib.download ? null : el("button", {type: "button", class: "secondary", "data-act": "app-page", text: "افتح صفحة التنزيل في المتصفح",
+          onclick: () => api("/api/open-page", {url: lib.url}).then(okOrToast)}),
         el("div", {class: "progress", "data-progress": APP_JOB, hidden: true}))});
   }
   for (const r of s.recovered || []) {
@@ -451,11 +451,13 @@ function settingsPage(body, section) {
   if (c.library) {
     const lib = c.library;
     app.push(el("div", {class: "note r"}, el("strong", {text: "الإصدار " + lib.version + " متاح الآن"}),
-      el("p", {text: lib.download ? "ننزّله ونتحقق منه، ثم تثبّته بضغطة. تعريباتك المثبّتة تبقى كما هي." : "نزّله من صفحته الرسمية."}),
+      el("p", {text: lib.download ? "ننزّله ونتحقق منه، ثم تثبّته بضغطة. تعريباتك المثبّتة تبقى كما هي."
+        : "لا نستطيع تنزيله والتحقق منه من داخل البرنامج، فصفحته الرسمية تُفتح في المتصفح."}),
       el("div", {class: "acts"},
         lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "حدّث الآن (" + size(lib.size) + ")", onclick: () => appUpdate(lib)}) : null,
         (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
-        el("button", {type: "button", class: "ghost", text: "افتح صفحة التنزيل", onclick: () => api("/api/open-page", {url: lib.url})})),
+        lib.download ? null : el("button", {type: "button", class: "ghost", "data-act": "app-page", text: "افتح صفحة التنزيل في المتصفح",
+          onclick: () => api("/api/open-page", {url: lib.url}).then(okOrToast)})),
       el("div", {class: "progress", "data-progress": APP_JOB, hidden: true})));
   } else if (c.origin !== "cache" && !c.error_ar) app.push(el("p", {class: "small soft", text: "لديك أحدث إصدار."}));
   app.push(el("div", {class: "acts"}, el("button", {type: "button", "data-act": "appcheck", text: "تحقّق الآن من وجود إصدار أحدث", onclick: () => appCheck()})));

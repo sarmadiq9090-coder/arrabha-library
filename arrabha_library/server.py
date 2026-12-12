@@ -859,11 +859,12 @@ def api_post(path: str, body: dict) -> dict:
         open_external(catalog.report_url(g, installer.load_journal(gid)))
         return {"ok": True}
     if path == "/api/open-page":
-        url = STATE.game(gid)["page"] if gid else str(body.get("url", ""))
+        # The ONLY page this still opens: the Library's own newer release, when the catalog gives no checked download
+        # for it (an installer cannot be run unchecked). No translation's or game's page opens in a browser any more:
+        # their details are shown inside the app (web/cards.js), so a game id is refused here.
+        url = str(body.get("url", ""))
         lib = STATE.catalog().get("library") or {}
-        if url not in {catalog.REQUEST_URL, lib.get("url")} and not gid:
-            raise LibraryError("رابط غير معروف.", "bad_link")
-        if not installer.net.allowed_url(url):
+        if gid or not lib.get("url") or url != lib["url"] or not installer.net.allowed_url(url):
             raise LibraryError("رابط غير معروف.", "bad_link")
         open_external(url)
         return {"ok": True}

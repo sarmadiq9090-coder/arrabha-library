@@ -210,6 +210,11 @@ body.has-detail .panes{grid-template-columns:minmax(0,1fr) var(--detail-w)}
 .rtxt .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.45}
 .rtxt .sub{display:flex;align-items:center;gap:.35rem;font-size:var(--fs-s);color:var(--muted);white-space:nowrap;overflow:hidden;line-height:1.5}
 .rtxt .sub .en{overflow:hidden;text-overflow:ellipsis}
+/* the translator's note on a card: at most two lines (the whole text, clearly marked, is in the details panel) */
+.rnote,.tnote{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--muted);line-height:1.45;white-space:normal}
+.rnote{font-size:var(--fs-s);margin-top:.1rem}
+.rnote strong,.tnote strong{color:var(--ink);font-weight:700}
+.tile .tnote{font-size:var(--fs-xs);padding:0 .1rem}
 .st{display:inline-flex;align-items:center;gap:.3rem;font-weight:600;white-space:nowrap}
 .st::before{content:"";width:.45rem;height:.45rem;border-radius:50%;background:currentColor;flex:none}
 .st.k{color:var(--ok-fg)}.st.w{color:var(--need-fg)}.st.r{color:var(--run-fg)}.st.b{color:var(--bad-fg)}.st.i{color:var(--muted)}
@@ -335,7 +340,8 @@ body.has-detail .detail{animation:panel-in .18s ease-out}
 .enable{background:var(--ok-bg);color:var(--ink);padding:.55rem .75rem;border-radius:var(--r-m)}
 .enable p{margin:.2rem 0 0}
 .hint{font-size:var(--fs-s)}
-.pagewhy{color:var(--muted);font-size:var(--fs-s)}
+.gnote{border-inline-start-color:var(--accent)}
+.note.r>p,.gnote>p{color:var(--ink)}
 .signline{font-size:var(--fs-s)}
 /* progress of the running job */
 .progress{display:grid;gap:.4rem}

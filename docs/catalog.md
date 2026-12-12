@@ -23,10 +23,10 @@ Every entry is validated on load; an invalid entry is skipped and the reason is 
 | `appid` | digits | steam: yes | Steam app id (`appmanifest_<appid>.acf`) |
 | `build_id` | digits | steam copy: yes | the Steam build the translation was tested on. Another build on the PC: install only after an explicit confirm. |
 | `version` | string | no | translation version; a change offers «تحديث للتعريب متاح» to installed users |
-| `install` | `copy` \| `page` | yes | `copy`: the app installs the zip; `page`: only «افتح الصفحة» (unless `oneclick`, 1.3.2) |
+| `install` | `copy` \| `page` | yes | `copy`: the app installs the zip; `page`: nothing to install from the app (unless `oneclick`, 1.3.2): newer apps show its details in the app and say it cannot be installed from the Library yet; older ones show «افتح صفحته» |
 | `oneclick` | object | no | on a `page` entry only: the app installs it itself, see "One-click installs". Apps up to 1.3.1 ignore it and keep «افتح صفحته». |
-| `page` | URL | yes | https page on an allowed host |
-| `note_ar` | string | no | honest note shown on the card (≤ 2000 chars) |
+| `page` | URL | yes | https page on an allowed host. Newer apps never open it in a browser; it is only copied by «شارك هذا التعريب» |
+| `note_ar` | string | no | honest note shown on the card (two lines) and in full, marked «ملاحظة المعرّب», in the details (≤ 2000 chars) |
 | `zip_url` | URL | copy: yes | https on an allowed host (see below) |
 | `mirrors` | array | no | up to 5 https URLs on allowed hosts with the SAME zip (same `sha256`), tried in order only when `zip_url` cannot be reached or answers an HTTP error (never after a sha256 mismatch). |
 | `patches` | array | no | up to 5 smaller updates `{from_sha256, url, sha256, size}` made by `tools/make_patch.py`: only the files changed since the version whose zip sha256 is `from_sha256`, plus a list of the sums of every file of this version. A user who has that version kept rebuilds this zip from it (each file checked); anyone else, or on any failure, downloads `zip_url`. `size` ≤ the zip's `size`. See [translators.md](translators.md). |
@@ -291,7 +291,7 @@ catalog to be signed with the owner's Ed25519 key (RFC 8032, verified in pure Py
       "version": "1.0.0",
       "install": "page",
       "page": "https://fastkiwi.app/game-localizations/",
-      "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."
+      "note_ar": "يُثبَّت بمثبّته الخاص."
     }
   ]
 }

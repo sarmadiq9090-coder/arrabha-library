@@ -283,7 +283,7 @@ def detect_ok(game: dict, folder: Path) -> bool:
 def set_folder(game: dict, folder: str) -> dict:
     """The user's choice of the game folder (non-Steam installs): checked with "detect", saved in paths.json."""
     if game.get("install") != "copy":
-        raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
+        raise LibraryError("لا يمكن تثبيت هذا التعريب من المكتبة بعد.", "page_only")
     p = Path(str(folder or ""))
     if p.is_absolute() and stores.in_protected_store(p):   # Game Pass / Microsoft Store: the automatic detection's words
         raise LibraryError(stores.GAMEPASS_AR, "gamepass", str(p))
@@ -701,7 +701,7 @@ def _install(game: dict, confirm_build: bool) -> dict:
     if kind(game) == "build":
         return _install_build(game)
     if kind(game) not in ("copy", "mod"):
-        raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
+        raise LibraryError("لا يمكن تثبيت هذا التعريب من المكتبة بعد.", "page_only")
     gid = game["id"]
     j = load_journal(gid)
     if j is not None:
@@ -1228,7 +1228,7 @@ def download_only(game: dict, folder: str | None = None) -> dict:
     """Download + verify the zip exactly like an install, then save it in ``folder`` (default: Downloads). Nothing is
     extracted and the game is never touched. Returns {ok, path, readme_ar}."""
     if game.get("install") != "copy":
-        raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
+        raise LibraryError("لا يمكن تثبيت هذا التعريب من المكتبة بعد.", "page_only")
     dest = Path(folder) if folder else default_downloads()
     if not dest.is_dir() or is_reparse(dest):
         raise LibraryError("المجلد المختار غير موجود.", "bad_folder", str(dest))
@@ -1440,7 +1440,7 @@ def _update(game: dict, confirm_build: bool) -> dict:
         raise LibraryError("لم نجد مجلد اللعبة. هل أزلت اللعبة من Steam؟", "no_game")
     steam.refuse_if_running(_play_dir(j), _check_steam(j))
     if kind(game) not in catalog.WRITE_KINDS:
-        raise LibraryError("هذه اللعبة تُثبَّت من صفحتها فقط.", "page_only")
+        raise LibraryError("لا يمكن تثبيت هذا التعريب من المكتبة بعد.", "page_only")
     if (j.get("install") or "copy") != kind(game):
         raise LibraryError("تغيّرت طريقة تثبيت هذا التعريب. أزله ثم ثبّته من جديد.", "kind_changed")
     loc = locate(game)

@@ -207,7 +207,7 @@ def make(root: Path, no_games: bool = False, app_update: bool = False, many: int
                   "removal": {"delete": [], "dirs": [], "restore": ["Data/strings.txt"]}, "note_ar": "من متجر Epic."})
     games.append({"id": "one-million-coins", "name_ar": "مليون عملة", "name_en": "One Million Coins", "store": "steam",
                   "appid": "999100005", "version": "1.0.0", "install": "page",
-                  "page": "https://fastkiwi.app/game-localizations/", "note_ar": "يُثبَّت بمثبّته الخاص من صفحته."})
+                  "page": "https://fastkiwi.app/game-localizations/", "note_ar": "يُثبَّت بمثبّته الخاص."})
     first = games[0]
     for i in range(many):                                 # a big catalog (speed check): games not on this PC
         games.append(dict(first, id=f"many-{i:04d}", appid=str(999200000 + i), name_ar=f"لعبة رقم {i}",
