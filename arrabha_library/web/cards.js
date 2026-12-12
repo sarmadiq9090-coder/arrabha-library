@@ -94,7 +94,7 @@ async function playOne(g) {
 let rateAsk = null;
 const RATE_ASK_AFTER_MS = 30 * 1000;      // Steam itself may take the focus for a moment right after the press
 function showRateAsk() {
-  if (!rateAsk || document.hidden || Date.now() - rateAsk.t < RATE_ASK_AFTER_MS) return;
+  if (!rateAsk || document.hidden || $("dlg").open || Date.now() - rateAsk.t < RATE_ASK_AFTER_MS) return;   // a dialog would hide it
   const g = rateAsk.g;
   rateAsk = null;
   api("/api/rate_asked", {id: g.id});
