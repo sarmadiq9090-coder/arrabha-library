@@ -181,16 +181,16 @@ async function suggestPreview(g, c) {
     c.stripped ? el("p", {class: "small soft", text: "حذفنا من اقتراحك رموزاً خفية لا تظهر على الشاشة (مثل علامات اتجاه النص)."}) : null,
     el("h3", {text: "ما يُرسل بالضبط"}), dl,
     el("p", {class: "small soft", text: free
-      ? "لا يُرسل شيء آخر عن جهازك. «افتح بلاغاً على GitHub» يحتاج حساب GitHub، والبلاغ هناك عام يظهر باسم حسابك. «انسخ النص» تلصقه حيث تراسلنا."
-      : "لا يُرسل شيء آخر: لا اسمك ولا مسارات حاسوبك ولا نص السطر الحالي. تفتح صفحة في المتصفح وفيها اقتراحك، فتضغط «أرسل»."}),
+      ? "لا يُرسل شيء آخر عن جهازك. «افتح بلاغاً على GitHub» يفتح المتصفح لأنه يحتاج حساب GitHub الخاص بك ولا خادم للبرنامج يستقبله، والبلاغ هناك عام يظهر باسم حسابك. «انسخ النص» تلصقه حيث تراسلنا."
+      : "لا يُرسل شيء آخر: لا اسمك ولا مسارات حاسوبك ولا نص السطر الحالي. «تابع» يفتح المتصفح على صفحة فيها اقتراحك، فتضغط «أرسل». لماذا المتصفح؟ لأن الاقتراحات تصل موقعنا من هناك، ولا خادم للبرنامج يستقبلها."}),
     el("p", {class: "small soft", text: SUGGEST_PUBLIC}),
     offline ? el("div", {class: "note w"}, el("p", {text: "يبدو أن الإنترنت مقطوع الآن. احفظه، وتجده في «اقتراحاتي» لترسله حين يعود."})) : null,
     el("p", {class: "small soft", text: "بقي لك اليوم " + c.left_today + " من 10 اقتراحات."})];
   const later = {text: "احفظه لأرسله لاحقاً", value: "later", cls: offline ? "primary" : "plain"};
   const buttons = free
-    ? [{text: "رجوع وتعديل", value: "back"}, later, c.github_ok ? {text: "افتح بلاغاً على GitHub", value: "github"} : null,
+    ? [{text: "رجوع وتعديل", value: "back"}, later, c.github_ok ? {text: "افتح بلاغاً على GitHub في المتصفح", value: "github"} : null,
        {text: "انسخ النص", value: "copy", cls: offline ? "plain" : "primary"}].filter(Boolean)
-    : [{text: "رجوع وتعديل", value: "back"}, later, {text: "تابع إلى صفحة الإرسال", value: "go", cls: offline ? "plain" : "primary"}];
+    : [{text: "رجوع وتعديل", value: "back"}, later, {text: "تابع إلى صفحة الإرسال في المتصفح", value: "go", cls: offline ? "plain" : "primary"}];
   const p = dialog("راجع اقتراحك قبل الإرسال", body.filter(Boolean), buttons, {focus: "primary"});
   $("dlg").classList.add("wide");
   topOfDialog();
@@ -238,7 +238,8 @@ async function mySuggestions(gid) {
   if (!r.ok) { okOrToast(r); return; }
   const body = [el("p", {text: "ما اقترحته من هذا الحاسوب. بعد كل تحديث للتعريب نقارن السطر باقتراحك لنعرف ما جرى له."}),
     el("p", {class: "small soft", text: "لا نعرف هل ضغطت «أرسل» في المتصفح: «فُتحت صفحة الإرسال» يعني أننا فتحناها لك. القائمة على جهازك فقط. بقي لك اليوم "
-      + r.left_today + " من " + r.day_cap + "."})];
+      + r.left_today + " من " + r.day_cap + "."}),
+    el("p", {class: "small", "data-note": "browser", text: "«أرسل الآن» و«افتح صفحة الإرسال مرة أخرى» يفتحان المتصفح، لأن الإرسال يتم من صفحتنا في الموقع ولا خادم للبرنامج يستقبله."})];
   if (!r.items.length) body.push(el("p", {class: "soft", text: gid ? "لم تقترح تصحيحاً لهذه اللعبة بعد." : "لم تقترح أي تصحيح بعد. افتح تعريباً مثبّتاً واختر «اقترح تصحيحاً»."}));
   else {
     const ul = el("ul", {class: "sg-mine", "aria-label": "اقتراحاتي"});

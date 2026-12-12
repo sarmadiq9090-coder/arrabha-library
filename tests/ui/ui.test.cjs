@@ -263,6 +263,41 @@ const TESTS = {
     assert.strictEqual(await p.locator("#detail .facts .rating").count(), 0, "fewer than 3 ratings: hidden");
     await closeGame(p);
   },
+  async "a game with no install route: its details in the app, why, the translator's note on the card and in the details, no website button"(p) {
+    await page(p, "all");
+    const card = p.locator('#lbody .card[data-id="one-million-coins"]');
+    assert.match(await card.locator(".rnote, .tnote").textContent(), /ملاحظة المعرّب: يُثبَّت بمثبّته الخاص/);
+    const btn = card.locator("button.go, button.tband").first();
+    assert.strictEqual(await btn.getAttribute("data-act"), "open");
+    assert.match(await btn.textContent(), /التفاصيل/);
+    await btn.click();
+    await waitFor(p, () => !document.getElementById("detail").hidden && document.getElementById("dbody").childElementCount > 0, "its details");
+    await p.waitForTimeout(250);
+    const t = await panelText(p);
+    assert.match(t, /لا يمكن تثبيت هذا التعريب من المكتبة بعد/); assert.match(t, /السبب:/); assert.match(t, /ننسخ الرابط ولا نفتح المتصفح/);
+    assert.strictEqual(await p.locator('#detail [data-note="translator"]').count(), 1, "the honesty note, its own block");
+    assert.match(await p.locator('#detail [data-note="translator"]').textContent(), /يُثبَّت بمثبّته الخاص/);
+    assert.strictEqual(await p.locator('#detail [data-act="page"]').count(), 0, "no «open the page» button");
+    await p.click('#detail [data-act="more"]');
+    const items = await p.locator("#detail .menu [role=menuitem]").allTextContents();
+    assert.ok(items.some((x) => /شارك هذا التعريب/.test(x)) && !items.some((x) => /افتح صفحة/.test(x)), JSON.stringify(items));
+    await p.keyboard.press("Escape");
+    const bad = await axeCheck(p, "a page entry's details");
+    await closeGame(p);
+    assert.deepStrictEqual(bad, []);
+  },
+  async "«قيّم هذا التعريب» says before the press that it opens the browser, and why (nothing opens on «لاحقاً»)"(p) {
+    await openGame(p, "click-the-button");
+    await menu(p, '#detail [data-act="more"]', '#detail .menu [data-act="rate"]');
+    await waitFor(p, () => document.getElementById("dlg").open, "the notice");
+    assert.match(await p.textContent("#dlg-body"), /هذه الخطوة تفتح المتصفح[\s\S]*لماذا المتصفح/);
+    assert.strictEqual(await p.locator("#dlg-body [data-note=browser]").count(), 1);
+    const bad = await axeCheck(p, "the browser notice");
+    await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+    assert.ok(!(await dlgState(p)).open);
+    await closeGame(p);
+    assert.deepStrictEqual(bad, []);
+  },
   async "«بلّغ عن سطر خاطئ»: search the installed translation's own lines, pick one and a reason (nothing sent before the site's page)"(p) {
     await openGame(p, "click-the-button");
     await p.locator('#detail .dsec .acts button[data-act="report-line"]').click();

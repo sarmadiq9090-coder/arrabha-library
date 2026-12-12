@@ -5,7 +5,7 @@
 
 /* ---------------------------------------------------------------- the one state of a game */
 const PILL = {
-  page: ["idle", "idle", "يُثبَّت من صفحته"],
+  page: ["idle", "idle", "لا يُثبَّت من المكتبة بعد"],
   no_game: ["idle", "idle", "اللعبة غير مثبّتة هنا"],
   ready: ["ok", "down", "جاهز للتثبيت"],
   build_differs: ["warn", "warn", "نسخة اللعبة مختلفة"],
@@ -72,7 +72,7 @@ function mainAction(g) {
   const st = g.status || {state: "no_game"};
   const open = (text, tone) => ({text, act: "open", tone: tone || "i", run: () => openGame(g.id, true)});
   if (busyId === g.id) return open("اعرض التقدّم", "r");
-  if (g.install === "page") return {text: "افتح صفحته", act: "page", tone: "i", run: () => api("/api/open-page", {id: g.id}).then(okOrToast)};
+  if (g.install === "page") return open("التفاصيل");        // no install route in the app: its details, in the app (never the site)
   if (st.state === "installed" && st.can_play && !st.update_available) return {text: "العب", act: "play", tone: "k", icon: "play", run: () => playOne(g)};
   const acts = actionsFor(g, st, () => CONFIRMED.has(g.id));
   const p = acts.primary;
@@ -84,6 +84,11 @@ function mainAction(g) {
 }
 function playOne(g) { return api("/api/play", {id: g.id}).then(okOrToast); }
 
+/* the translator's honesty note on the card itself (owner 2026-12-12): two lines at most, the whole text in the details */
+function noteLine(g, cls) {
+  return el("span", {class: cls || "rnote"}, el("strong", {text: "ملاحظة المعرّب: "}), document.createTextNode(g.note_ar));
+}
+
 /* a short row: picture, name, one state, one button */
 function row(g) {
   const s = stateOf(g), m = mainAction(g);
@@ -91,9 +96,12 @@ function row(g) {
   const sub = el("span", {class: "sub"}, el("span", {class: "st " + s.tone, text: s.label}));
   if (g.name_en) sub.append(el("span", {class: "sep", "aria-hidden": "true", text: "·"}), el("bdi", {class: "en", dir: "ltr", lang: "en", text: g.name_en}));
   const txt = el("span", {class: "rtxt"}, el("span", {class: "nm", text: g.name_ar}), sub);
+  if (g.note_ar) txt.append(noteLine(g));
   if (busyId === g.id) txt.append(el("span", {class: "mini" + (lastJob && lastJob.total && lastJob.step === "download" ? "" : " indet"), "data-mini": g.id}, el("i")));
   li.append(el("button", {type: "button", class: "rowlink", "data-act": "open", "aria-current": SEL === g.id ? "true" : null,
-    "aria-label": g.name_ar + "، " + s.label + (g.name_en ? "، " + g.name_en : ""), onclick: () => openGame(g.id)},
+    /* a row with a note is named by its own content (name, state, note): an aria-label beside the visible note failed
+       axe's label-content-name-mismatch twice in CI, and the content says the same thing */
+    "aria-label": g.note_ar ? null : g.name_ar + "، " + s.label + (g.name_en ? "، " + g.name_en : ""), onclick: () => openGame(g.id)},
     art(g.id, g.name_ar, "thumb", g.has_cover), txt));
   li.append(el("button", {type: "button", class: "go " + m.tone, "data-act": m.act, "aria-label": m.text + ": " + g.name_ar, title: m.text,
     onclick: m.run}, m.icon ? icon(m.icon) : null, document.createTextNode(m.text)));
@@ -112,6 +120,7 @@ function tile(g) {
   li.append(pic, el("button", {type: "button", class: "tilelink", "data-act": "open", "aria-current": SEL === g.id ? "true" : null,
     "aria-label": g.name_ar + "، " + s.label, onclick: () => openGame(g.id)}, document.createTextNode(g.name_ar)),
     el("span", {class: "tsub"}, el("span", {class: "st " + s.tone, text: s.label})));
+  if (g.note_ar) li.append(noteLine(g, "tnote"));
   return li;
 }
 
@@ -218,6 +227,8 @@ function ratingBlock(g) {
   return box;
 }
 async function rateOne(g) {
+  if (!await browserStep("قيّم «" + g.name_ar + "»", ["تفتح صفحة التقييم في المتصفح: تختار النجوم والسبب ثم تضغط «أرسل التقييم». التقييم مجهول وتقريبي.",
+    "لماذا المتصفح؟ لأن التقييمات تُجمع في موقعنا، ولا خادم للبرنامج يستقبلها. البرنامج نفسه لا يرسل شيئاً."])) return;
   const r = await api("/api/rate", {id: g.id});
   if (!r.ok) { okOrToast(r); return; }
   toast("فتحنا صفحة التقييم في المتصفح. اختر النجوم والسبب ثم اضغط «أرسل التقييم». التقييم مجهول وتقريبي.");
@@ -276,8 +287,9 @@ async function reportLine(g) {
   const p = dialog("بلّغ عن سطر خاطئ: «" + g.name_ar + "»", [
     el("p", {id: "rl-help", text: "اكتب كلمات رأيتها في السطر الخاطئ داخل اللعبة، ثم اختر السطر والسبب."}),
     el("label", {for: "rl-q", text: "ابحث في أسطر التعريب المثبّت عندك"}), q, status, list, reasons, sgBox,
-    el("p", {class: "small soft", text: "البلاغ مجهول: يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك. تفتح صفحة في المتصفح لتضغط فيها «أرسل البلاغ»."})],
-    [{text: "إلغاء", value: null}, {text: "تابع إلى صفحة البلاغ", value: "go", cls: "primary"}], {focus: "first"});
+    el("p", {class: "small soft", text: "البلاغ مجهول: يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك."}),
+    el("p", {class: "small", "data-note": "browser", text: "تابع يفتح المتصفح على صفحة البلاغ لتضغط فيها «أرسل البلاغ». لماذا المتصفح؟ لأن البلاغات تصل موقعنا من هناك، ولا خادم للبرنامج يستقبلها."})],
+    [{text: "إلغاء", value: null}, {text: "تابع إلى صفحة البلاغ في المتصفح", value: "go", cls: "primary"}], {focus: "first"});
   $("dlg").classList.add("wide");
   ready();
   if (await p !== "go") return;
@@ -384,8 +396,13 @@ function detailPanel(g, st) {
   if (st.gamepass) main.append(el("div", {class: "note w"}, el("p", {text: st.gamepass_why_ar}),
     el("dl", {class: "kv"}, el("dt", {text: "مجلد نسخة Game Pass"}), el("dd", {}, el("bdi", {dir: "ltr", text: st.gamepass_dir})))));
   if (st.state === "unfinished") main.append(el("div", {class: "note b"}, el("p", {text: "عملية سابقة لم تكتمل. أغلق البرنامج وافتحه من جديد ليُرجع اللعبة إلى ما كانت عليه."})));
-  if (g.install === "page") main.append(el("p", {class: "pagewhy", text: "هذا التعريب يُثبَّت بطريقة خاصة (مثبّت أو إضافة داخل اللعبة)، "
-    + "والبرنامج لا يشغّل ملفات التعريب المنزّلة أبداً حفاظاً على أمانك. لذلك نفتح لك صفحته في المتصفح وفيها الخطوات."}));
+  if (g.note_ar) main.append(el("div", {class: "note gnote", "data-note": "translator"}, el("strong", {text: "ملاحظة المعرّب"}), el("p", {text: g.note_ar})));
+  if (g.install === "page") {
+    main.append(el("div", {class: "note w pagewhy", "data-note": "no-install"}, el("strong", {text: "لا يمكن تثبيت هذا التعريب من المكتبة بعد"}),
+      el("p", {text: "السبب: يُثبَّت بمثبّت خاص أو بإضافة داخل اللعبة، والمكتبة لا تشغّل أي برنامج منزَّل حفاظاً على أمانك. "
+        + "كل ما نعرفه عنه معروض هنا في التفاصيل."}),
+      safeHttps(g.page) ? el("p", {class: "small", text: "لتأخذ رابط صفحته إلى جهاز أو صديق: من زر «الإجراءات» اختر «شارك هذا التعريب». ننسخ الرابط ولا نفتح المتصفح."}) : null));
+  }
   const nt = NOTICE[g.id];
   if (nt) {
     const acts2 = el("div", {class: "acts"},
@@ -453,6 +470,8 @@ function detailPanel(g, st) {
   if (more.length) row2.append(moreMenu(g, more, !first));
   main.append(row2);
   if (why) main.append(why);
+  if (first && first.act === "store") main.append(el("p", {class: "small soft", "data-note": "store-browser",
+    text: "هذا الزر يفتح برنامج Steam على صفحة اللعبة. إن لم يكن Steam مثبّتاً على هذا الحاسوب يفتح متجر Steam في المتصفح بدلاً منه."}));
   main.append(el("div", {class: "progress", "data-progress": g.id, hidden: true}));
 
   /* before / after */
@@ -493,7 +512,6 @@ function detailPanel(g, st) {
   if (g.signed === true) sec.append(el("p", {class: "signline soft", "data-sign": "signed", text: "موقّع من ناشر عرّبها"}));
   else if (g.signed === false) sec.append(el("p", {class: "signline soft", "data-sign": "unsigned"}, el("strong", {text: "غير موقّع: "}), document.createTextNode(UNSIGNED_WHY)));
   if (g.enable_ar) sec.append(el("div", {class: "enable"}, el("strong", {text: "لتظهر العربية داخل اللعبة"}), el("p", {text: g.enable_ar})));
-  if (g.note_ar) sec.append(el("p", {class: "small", text: g.note_ar}));
   if (g.toggle_hint) sec.append(el("p", {class: "hint"}, document.createTextNode("داخل اللعبة اضغط "), el("kbd", {text: "Alt+T"}), document.createTextNode(" للتبديل بين العربية والإنجليزية.")));
   /* «ما الجديد» of this version (also when no update is waiting; a waiting update shows it in its own box above) */
   if (!(canPlay && st.update_available) && (g.changes_ar || []).length) {
@@ -534,7 +552,7 @@ function moreMenu(g, items, alone) {
   const id = "more-" + g.id;
   const wrap = el("div", {class: "menuwrap"});
   const btn = el("button", {type: "button", class: alone ? "primary big" : "big", "data-act": "more", "aria-haspopup": "menu", "aria-expanded": "false",
-    "aria-controls": id, "aria-label": "المزيد: إجراءات أخرى لـ " + g.name_ar, title: "المزيد"}, icon("dots"), alone ? document.createTextNode("الإجراءات") : null);
+    "aria-controls": id, "aria-label": (alone ? "الإجراءات لـ " : "المزيد: إجراءات أخرى لـ ") + g.name_ar, title: alone ? "الإجراءات" : "المزيد"}, icon("dots"), alone ? document.createTextNode("الإجراءات") : null);
   const menu = el("div", {class: "menu", id, role: "menu", "aria-label": "إجراءات أخرى", hidden: true},
     ...items.map((it) => menuButton(it)));
   wireMenu(btn, menu);
@@ -585,10 +603,9 @@ function compare(g, n) {
 
 function actionsFor(g, st, confirmed) {
   const more = [];
-  const page = {text: g.install === "page" ? "افتح صفحة التعريب في المتصفح" : "افتح صفحة التعريب", act: "page", run: () => api("/api/open-page", {id: g.id})};
   const dl = {text: "نزّل الملف فقط", act: "download", run: () => downloadOnly(g)};
   const dlTo = {text: "نزّل الملف إلى مجلد أختاره", act: "download-to", run: () => downloadOnly(g, true)};
-  if (g.install === "page") return {primary: page, more: []};
+  if (g.install === "page") return {primary: null, more: []};      // details only, see the note in detailPanel
   const one = !!g.oneclick;            // a mod / a file built from the player's copy: install, check, update, remove only
   if (g.offline || one) { dl.hidden = true; dlTo.hidden = true; }
   const install = {text: "ثبّت التعريب", act: "install", run: () => precheckThenInstall(g, confirmed)};
@@ -607,61 +624,59 @@ function actionsFor(g, st, confirmed) {
         primary = {text: "صفحة اللعبة في Steam", act: "store", run: () => api("/api/store-page", {id: g.id}).then(okOrToast)};
         if (st.can_choose) more.push(choose);
       } else primary = st.can_choose ? choose : null;
-      more.push(dl, dlTo, page);
+      more.push(dl, dlTo);
       break;
     case "ready":
-      primary = install; more.push(dl, dlTo, page);
+      primary = install; more.push(dl, dlTo);
       if (st.source === "manual") more.push(choose);
       break;
     case "build_differs":
-      primary = Object.assign({}, install, {needsConfirm: true}); more.push(dl, dlTo, page);
+      primary = Object.assign({}, install, {needsConfirm: true}); more.push(dl, dlTo);
       break;
     case "installed":
       if (st.update_available) primary = {text: "حدّث", act: "update", needsConfirm: !!st.update_build_differs, run: () => updateOne(g, st, confirmed)};
       else primary = st.can_play ? play : verify;
       if (primary !== verify) more.push(verify);
       if (st.can_play && primary !== play) more.push(play);
-      if (one) { more.push(rate, report, page, remove); break; }
+      if (one) { more.push(rate, report, remove); break; }
       if (st.can_play) more.push({text: "العب بالإنجليزية هذه المرة", act: "english", run: () => playEnglish(g)});
       more.push(disable);
       more.push(st.previous_version
         ? {text: "ارجع للنسخة السابقة (" + st.previous_version + ")", act: "rollback", run: () => rollbackVersion(g, st)}
         : {text: "ارجع للنسخة السابقة", act: "rollback", disabled: "لا توجد نسخة سابقة محفوظة"});
-      more.push(rate, report, page, remove);
+      more.push(rate, report, remove);
       break;
     case "first_run":                     // the game's settings folder (where its mods folder lives) is not made yet
       primary = {text: "أعد الفحص", act: "recheck", run: () => load({refresh: true})};
-      more.push(page);
       break;
     case "elsewhere":                     // already there, put by its own installer or by hand: never written over
     case "wrong_build":                   // not the game file the patch is for: nothing is changed
-      more.push(page);
       break;
     case "disabled":
-      primary = enable; more.push(rate, page, remove);
+      primary = enable; more.push(rate, remove);
       break;
     case "playing_english":
       primary = {text: "فعّل التعريب الآن", act: "enable", run: () => runJob("/api/enable", g)};
-      more.push(rate, page);
+      more.push(rate);
       break;
     case "hand_installed":
       primary = {text: "تبنَّ التعريب", act: "adopt", run: () => adoptOne(g)};
-      more.push({text: "اعرض خطوات الإزالة اليدوية", act: "manual-steps", run: () => manualSteps(g)}, page);
+      more.push({text: "اعرض خطوات الإزالة اليدوية", act: "manual-steps", run: () => manualSteps(g)});
       break;
     case "other_mods":
       primary = {text: "أعد الفحص", act: "recheck", run: () => load({refresh: true})};
-      more.push(dl, dlTo, page);
+      more.push(dl, dlTo);
       break;
     case "reverted":
       primary = {text: "أعد تثبيت التعريب", act: "reinstall", run: () => runJob("/api/reinstall", g, {confirm_build: false})};
-      more.push(verify, rate, page, remove);
+      more.push(verify, rate, remove);
       break;
     case "game_updated":
       primary = remove;
-      more.push({text: "أعد تثبيت التعريب", act: "reinstall", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, rate, page);
+      more.push({text: "أعد تثبيت التعريب", act: "reinstall", run: () => runJob("/api/reinstall", g, {confirm_build: confirmed()})}, verify, rate);
       break;
     default:
-      more.push(page);
+      break;
   }
   return {primary, more};
 }
@@ -862,8 +877,9 @@ async function reportOne(g, st) {
     el("p", {text: "وجدت جملة مترجمة خطأً، أو نصاً لم يُترجم، أو حروفاً مقطّعة؟ أخبرنا لنصلحه في النسخة القادمة."}),
     el("p", {text: "1. اضغط «انسخ نص البلاغ». 2. الصقه حيث تراسلنا وأكمل الأسطر الفارغة. لا نرسل شيئاً من جهازك."}),
     el("pre", {class: "diag", tabindex: "0", text}),
-    el("p", {class: "small soft", text: "إن كان لديك حساب GitHub يمكنك فتح بلاغ هناك مباشرة. ويمكنك أن ترفق ملف تشخيص تراجعه قبل حفظه."})],
-    [{text: "إغلاق", value: null}, {text: "أنشئ ملف تشخيص", value: "diag"}, {text: "افتح البلاغ على GitHub", value: "open"},
+    el("p", {class: "small soft", text: "ويمكنك أن ترفق ملف تشخيص تراجعه قبل حفظه."}),
+    el("p", {class: "small", "data-note": "browser", text: "«افتح البلاغ على GitHub» يفتح المتصفح، لأن البلاغ هناك يُكتب بحساب GitHub الخاص بك ولا خادم للبرنامج يستقبله. إن لم يكن لديك حساب فانسخ النص."})],
+    [{text: "إغلاق", value: null}, {text: "أنشئ ملف تشخيص", value: "diag"}, {text: "افتح البلاغ على GitHub في المتصفح", value: "open"},
      {text: "انسخ نص البلاغ", value: "copy", cls: "primary"}]);
   if (v === "copy") {
     try { await navigator.clipboard.writeText(text); toast("نسخنا نص البلاغ. الصقه وأكمل الأسطر الفارغة."); }
