@@ -86,10 +86,7 @@ function playOne(g) { return api("/api/play", {id: g.id}).then(okOrToast); }
 
 /* the translator's honesty note on the card itself (owner 2026-12-12): two lines at most, the whole text in the details */
 function noteLine(g, cls) {
-  /* aria-hidden: the row's button already says the note in its aria-label (a second, visible-only copy inside the button
-     would make the label differ from its visible text: axe label-content-name-mismatch); on a cover the button holds only
-     the name, so the card's own text line is read as it is */
-  return el("span", {class: cls || "rnote", "aria-hidden": cls ? null : "true"}, el("strong", {text: "ملاحظة المعرّب: "}), document.createTextNode(g.note_ar));
+  return el("span", {class: cls || "rnote"}, el("strong", {text: "ملاحظة المعرّب: "}), document.createTextNode(g.note_ar));
 }
 
 /* a short row: picture, name, one state, one button */
@@ -102,7 +99,9 @@ function row(g) {
   if (g.note_ar) txt.append(noteLine(g));
   if (busyId === g.id) txt.append(el("span", {class: "mini" + (lastJob && lastJob.total && lastJob.step === "download" ? "" : " indet"), "data-mini": g.id}, el("i")));
   li.append(el("button", {type: "button", class: "rowlink", "data-act": "open", "aria-current": SEL === g.id ? "true" : null,
-    "aria-label": g.name_ar + "، " + s.label + (g.name_en ? "، " + g.name_en : "") + (g.note_ar ? "، ملاحظة المعرّب: " + g.note_ar : ""), onclick: () => openGame(g.id)},
+    /* a row with a note is named by its own content (name, state, note): an aria-label beside the visible note failed
+       axe's label-content-name-mismatch twice in CI, and the content says the same thing */
+    "aria-label": g.note_ar ? null : g.name_ar + "، " + s.label + (g.name_en ? "، " + g.name_en : ""), onclick: () => openGame(g.id)},
     art(g.id, g.name_ar, "thumb", g.has_cover), txt));
   li.append(el("button", {type: "button", class: "go " + m.tone, "data-act": m.act, "aria-label": m.text + ": " + g.name_ar, title: m.text,
     onclick: m.run}, m.icon ? icon(m.icon) : null, document.createTextNode(m.text)));
