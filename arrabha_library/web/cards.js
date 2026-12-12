@@ -320,7 +320,8 @@ async function precheckThenInstall(g, confirmed) {
     const buttons = [{text: "إلغاء", value: null}, {text: "أعد الفحص", value: "again"}];
     if (r.ready) buttons.push({text: "ابدأ التثبيت", value: "go", cls: "primary"});
     const v = await dialog("فحص قبل تثبيت «" + g.name_ar + "»", [ul,
-      el("p", {class: "small soft", text: r.ready ? "كل شيء جاهز. نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير."
+      el("p", {class: "small soft", text: r.ready ? (g.oneclick === "mod" ? "كل شيء جاهز. لا نغيّر شيئاً في مجلد اللعبة نفسه، وتزيل الإضافة بضغطة متى شئت."
+        : "كل شيء جاهز. نحفظ نسخة من ملفات اللعبة الأصلية قبل أي تغيير.")
         : "أصلح ما عليه علامة الخطأ ثم اضغط «أعد الفحص». لم نغيّر شيئاً في اللعبة."})], buttons, {focus: "primary"});
     if (v === "again") continue;
     if (v === "go") runJob("/api/install", g, {confirm_build: confirmed()});

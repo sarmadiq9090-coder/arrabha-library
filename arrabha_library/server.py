@@ -422,13 +422,14 @@ def precheck(g: dict) -> dict:
             add("space", True, f"مساحة القرص كافية ({free >> 30} غيغابايت متاحة).")
     except OSError:
         add("space", None, "تعذّر قياس مساحة القرص.")
+    where = "مجلد الإضافات" if kind == "mod" else "مجلد اللعبة"
     denied = _not_writable(game_dir, rels)
     if denied:
-        add("write", False, "لا نملك صلاحية الكتابة في مجلد اللعبة (" + denied + ").",
+        add("write", False, f"لا نملك صلاحية الكتابة في {where} (" + denied + ").",
             "قد يكون المجلد محمياً أو على قرص للقراءة فقط. انقل اللعبة من Steam إلى مكتبة أخرى "
             "(خصائص ← الملفات المثبّتة ← انقل مجلد التثبيت) ثم اضغط «أعد الفحص».")
     else:
-        add("write", True, "يمكننا الكتابة في مجلد اللعبة.")
+        add("write", True, f"يمكننا الكتابة في {where}.")
     longest = max((len(str(game_dir.joinpath(*r.split("/")))) for r in rels), default=0)
     if longest > MAX_PATH_CHARS and not long_paths_enabled():
         add("paths", False, f"مسار بعض ملفات التعريب طويل جداً على ويندوز ({longest} حرفاً، والحد {MAX_PATH_CHARS}).",

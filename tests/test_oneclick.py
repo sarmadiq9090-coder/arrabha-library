@@ -236,6 +236,19 @@ class Catalog(OneClickCase):
         self.assertEqual(check_catalog.run(cat, download=True, base_dir=cat.parent, out=out), 1)
         self.assertIn("extra.lua", out.getvalue())
 
+    def test_a_signature_covers_oneclick(self):
+        from arrabha_library import ed25519
+        seed = hashlib.sha256(b"oneclick throwaway key").digest()
+        pub = ed25519.public_key(seed)
+        body = self.ctb_entry()
+        sig = ed25519.sign(seed, catalog.DOMAIN_ENTRY + catalog._canonical(body))
+        signed = dict(body, signatures=[{"key": catalog.key_id(pub), "ed25519": base64.b64encode(sig).decode()}])
+        self.assertEqual(catalog.sig_state(signed, catalog.DOMAIN_ENTRY, [pub]), "ok")
+        for k, v in (("sha256", "2" * 64), ("to_sha256", "3" * 64), ("zip_url", "other.zip")):
+            changed = json.loads(json.dumps(signed))
+            changed["oneclick"][k] = v
+            self.assertEqual(catalog.sig_state(changed, catalog.DOMAIN_ENTRY, [pub]), "bad", k)
+
     def test_card_says_which_kind(self):
         server.STATE.__init__()
         cards = {g["id"]: g for g in server.api_state()["games"]}
