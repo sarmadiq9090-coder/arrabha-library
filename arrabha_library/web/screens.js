@@ -82,7 +82,7 @@ const HELP = [
     "في تعريب مثبّت عندك افتح تفاصيله واختر «قيّم هذا التعريب». نخبرك أولاً أن المتصفح سيُفتح (لأن التقييمات تُجمع في موقعنا)، ثم اختر في صفحته النجوم والسبب و«أرسل التقييم».",
     "التقييم مجهول: لا يُرسل إلا اسم اللعبة ونسخة التعريب والنجوم والسبب. تظهر الأرقام حين يقيّم التعريبَ ثلاثة على الأقل، وهي تقريبية."]],
   ["report-line", "رأيت سطراً مترجماً خطأً في اللعبة: كيف أبلّغ عنه؟", [
-    "في تعريب مثبّت عندك افتح تفاصيله واختر «بلّغ عن سطر خاطئ». اكتب كلمات رأيتها في السطر، ثم اختر السطر والسبب واضغط «تابع إلى صفحة البلاغ».",
+    "في تعريب مثبّت عندك افتح تفاصيله واختر «بلّغ عن سطر خاطئ». اكتب كلمات رأيتها في السطر، ثم اختر السطر والسبب واضغط «تابع إلى صفحة البلاغ في المتصفح».",
     "تفتح صفحة في المتصفح: اضغط فيها «أرسل البلاغ». يُرسل رقم السطر والسبب فقط، ونص السطر يبقى على جهازك. يظهر الزر في التعريبات الحديثة فقط."]],
   ["suggest", "أعرف الترجمة الصحيحة لسطر: كيف أقترحها؟", [
     "في تعريب مثبّت عندك افتح تفاصيله واختر «اقترح تصحيحاً لسطر». ابحث عن السطر الذي رأيته، ثم عدّل ترجمته واختر السبب إن شئت، واضغط «عاين قبل الإرسال».",
@@ -296,7 +296,7 @@ async function requestGame(prefill) {
       + "لماذا المتصفح؟ لأن الطلبات تُجمع في موقعنا ولا خادم للبرنامج يستقبلها. وإن فضّلت فانسخ نص الطلب."}),
     el("button", {type: "button", class: "linkish", text: "اعرض الألعاب الأكثر طلباً", onclick: () => popularDialog()})],
     [{text: "إلغاء", value: null}, {text: "انسخ نص الطلب", value: "copy"}, {text: "افتح صفحة الطلب في المتصفح", value: "open", cls: "primary"}], {focus: "first"});
-  if (!v) return;
+  if (!v) return false;                         // cancelled: a caller that had a list open puts it back
   const name = inp.value.trim();
   if (name.length < 2) { toast("اكتب اسم اللعبة أولاً.", true); return; }
   if (v === "open") {
@@ -330,7 +330,7 @@ async function popularDialog(refresh) {
       $("dlg").close(); goPage("all"); $("q").value = x.name; $("qclear").hidden = false; load(); }}));
     else {
       li.append(el("button", {type: "button", class: "ghost", text: "أريدها أيضاً", "aria-label": "أريد تعريب " + x.name + " أيضاً",
-        onclick: () => requestGame(x.name)}));          // its own dialog says the browser opens, and why, before the press
+        onclick: async () => { if (await requestGame(x.name) === false) popularDialog(); }}));   // its own dialog says the browser opens, and why, before the press
       li.append(followButton(x.name, x.followed));
     }
     ul.append(li);
