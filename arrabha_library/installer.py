@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import catalog, jobs, net, pckbuild, steam, stores, zstd
 from .common import LibraryError, home, is_reparse, path_form, path_too_long, safe_dst, sha256_file, write_json
-from .zipcheck import MAX_FILES, MAX_RATIO, MAX_TOTAL, README, _member_name, zip_members  # noqa: F401 - re-exported
+from .zipcheck import MAX_FILES, MAX_RATIO, MAX_TOTAL, README, _member_name, check_file_types, zip_members  # noqa: F401 - re-exported
 
 log = logging.getLogger("arrabha_library")
 
@@ -671,6 +671,7 @@ def _extract(game: dict, with_zip: bool = False):
             if extra:
                 raise LibraryError("ملف التعريب يحوي ملفات غير مذكورة في الفهرس، فرفضناه.", "undeclared",
                                    ",".join(extra[:20]))
+            check_file_types(kind(game), members)           # 1.3.3: no program, code only where the kind needs it
             _need_space(staging, sum(i.file_size for i in members.values()))
             written = {}
             for rel, info in members.items():
@@ -851,6 +852,7 @@ def _install_build(game: dict) -> dict:
     anyway". The new file is built in memory and checked (to_sha256); then, like any install: the original backed up
     and checked, the journal written, the file replaced through a checked temp copy, rolled back on any failure."""
     gid, oc = game["id"], game["oneclick"]
+    check_file_types("build", [oc["target"]])          # 1.3.3: the one file written must not be a program
     if load_journal(gid) is not None:
         raise LibraryError("التعريب مثبّت مسبقاً. أزله أولاً إن أردت إعادة تثبيته.", "already_installed")
     loc = locate(game)

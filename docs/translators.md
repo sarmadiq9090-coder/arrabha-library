@@ -27,6 +27,12 @@ python tools/make_translation.py my-translation --id my-game --name-ar "اسم �
 
 ثم تفحص الأداة الاثنين بقواعد البرنامج نفسها. إن ظهر `problem:` فأصلحه قبل النشر.
 
+**أنواع الملفات (1.3.3).** لا تضع في تعريبك أي برنامج (`.exe` و`.bat` و`.cmd` و`.msi` و`.ps1` و`.vbs` و`.lnk`
+و`.js` وأمثالها): المكتبة ترفض التعريب كله قبل أن تكتب أي ملف. وملفات الشيفرة (`.dll` وغيرها) مسموحة فقط حيث تحتاجها
+طريقة التعريب: اليوم طريقة Unity مع BepInEx وحدها (داخل `BepInEx\` و`dotnet\`، و`winhttp.dll` في أعلى مجلد اللعبة).
+ملفات Ren'Py (`.rpy`) وإضافات RPG Maker (`.js`) وLua وPython مرفوضة حتى يُنشر أول تعريب يحتاجها ونضيف طريقته في إصدار
+جديد من المكتبة. القائمة الكاملة في [catalog.md](catalog.md) («File types»).
+
 ## ٣. تحديث أصغر (التغييرات فقط)
 
 حين تنشر نسخة جديدة من تعريبك يمكنك أن تصنع ملف تغييرات صغيراً، فلا يعيد من ثبّت النسخة السابقة تنزيل التعريب كله:
@@ -57,7 +63,8 @@ python tools/check_catalog.py arabic-games.json --download
 
 **English summary.** `tools/make_translation.py` turns a folder laid out like the game folder into the zip the app
 installs (with the Arabic readme) and its catalog entry, sorting files into `removal.restore` (replaces a game file,
-read from `--game-dir`) and `removal.delete`, then checks both with the app's own rules. `tools/make_patch.py`
+read from `--game-dir`) and `removal.delete`, then checks both with the app's own rules, including the file-type rule
+(no program ever; code only where the route needs it: today the Unity + BepInEx layout; see catalog.md "File types"). `tools/make_patch.py`
 makes a `patches` entry (only the changed files plus the sums of every file); the app rebuilds and checks the new zip
 from the kept previous version and falls back to the whole zip on any failure. Run `tools/check_catalog.py
 --download` before publishing: it also checks each patch's file list against the new zip.

@@ -64,3 +64,54 @@ def zip_members(zf: zipfile.ZipFile, archive_size: int) -> dict[str, zipfile.Zip
             if {d.lower(), d.upper()} & seen:
                 raise LibraryError("ملف التعريب يحوي ملفاً ومجلداً بالاسم نفسه، فرفضناه.", "bad_zip", rel)
     return out
+
+
+# ---------------------------------------------------------------- which file types a translation may write (1.3.3)
+# Programs are never written into a game folder, whatever the catalog says. Code that a game or its loader runs by
+# itself is written only where the entry's kind needs it: today only the Unity route of a "copy" entry (BepInEx under
+# BepInEx/, its doorstop proxy winhttp.dll at the top, the IL2CPP runtime under dotnet/). A "mod" or a "build" entry
+# writes no code at all. Ren'Py (.rpy/.rpyc), RPG Maker (.js), Lua and Python: no published translation ships them, so
+# they are refused until one does (that needs a new app release). Checked before anything is written (installer), and
+# by tools/check_catalog.py on the entry's own file lists (docs/catalog.md, "File types").
+PROGRAM_EXT = frozenset({
+    ".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".msi", ".msp", ".mst", ".ps1", ".psm1", ".psd1", ".ps1xml",
+    ".psc1", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".wsc", ".hta", ".lnk", ".url", ".scf", ".reg", ".cpl", ".msc",
+    ".inf", ".sys", ".drv", ".ocx", ".jar", ".application", ".appref-ms", ".gadget", ".appx", ".appxbundle", ".msix",
+    ".msixbundle", ".appinstaller", ".chm", ".settingcontent-ms", ".library-ms", ".search-ms", ".xll", ".xbap",
+    ".diagcab"})
+CODE_EXT = frozenset({
+    ".dll", ".so", ".dylib", ".asi", ".node", ".pyd", ".py", ".pyc", ".pyo", ".pyw", ".pyz", ".rpy", ".rpyc", ".rpym",
+    ".rpymc", ".js", ".mjs", ".cjs", ".lua", ".luac", ".class"})
+# kind -> {code extension: where it may go}; "folder/" = anywhere inside that top folder, else one exact path
+CODE_PLACES: dict[str, dict[str, tuple[str, ...]]] = {
+    "copy": {".dll": ("bepinex/", "dotnet/", "winhttp.dll")},
+}
+FILE_TYPE_AR = "ملف التعريب يحوي برنامجاً أو ملفاً من نوع لا نسمح به، فرفضناه ولم نغيّر شيئاً."
+
+
+def file_ext(rel: str) -> str:
+    """The last suffix of the file's name, lower-cased ('.dll'; '' without a dot)."""
+    name = rel.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    i = name.rfind(".")
+    return name[i:] if i >= 0 else ""
+
+
+def file_type_problem(kind: str, paths) -> str:
+    """The first of ``paths`` (relative, as written) that an entry of this install kind may not write; '' if none."""
+    places = CODE_PLACES.get(kind, {})
+    for rel in paths:
+        ext = file_ext(rel)
+        if ext in PROGRAM_EXT:
+            return str(rel)
+        if ext in CODE_EXT:
+            low = str(rel).replace("\\", "/").lower()
+            if not any(low.startswith(p) if p.endswith("/") else low == p for p in places.get(ext, ())):
+                return str(rel)
+    return ""
+
+
+def check_file_types(kind: str, paths) -> None:
+    """Raise (before any write) when the translation would put a program, or code its kind does not need, in place."""
+    bad = file_type_problem(kind, paths)
+    if bad:
+        raise LibraryError(FILE_TYPE_AR, "file_type", bad)

@@ -182,6 +182,33 @@ A network or cached catalog never accepts a local path.
   more than 8 GiB unpacked, abnormal compression ratios.
 * `اقرأني.txt` at the root is never installed; «نزّل الملف فقط» shows it as the manual steps.
 * Nothing from the zip is ever executed.
+* Its file types follow "File types" below (1.3.3).
+
+### File types (1.3.3)
+
+Checked on every file an entry writes (a `copy` or `mod` zip's files, a `build` entry's `target`) after the checks
+above and before anything is written into the game folder; on a failure the whole install is refused with «ملف
+التعريب يحوي برنامجاً أو ملفاً من نوع لا نسمح به، فرفضناه ولم نغيّر شيئاً.» (code `file_type`, detail = the path).
+`tools/check_catalog.py` applies the same rule to the files the entry declares (`removal.delete` / `restore`,
+`oneclick.files`, `target`), with or without `--download`, and `tools/make_translation.py` to the zip it makes
+(`arrabha_library/zipcheck.py`: `PROGRAM_EXT`, `CODE_EXT`, `CODE_PLACES`). The type is the last suffix of the file
+name, any case (`x.dll.config` is `.config`).
+
+* **Programs, never** (any kind, any folder): `.exe` `.com` `.scr` `.pif` `.bat` `.cmd` `.msi` `.msp` `.mst` `.ps1`
+  `.psm1` `.psd1` `.ps1xml` `.psc1` `.vbs` `.vbe` `.jse` `.wsf` `.wsh` `.wsc` `.hta` `.lnk` `.url` `.scf` `.reg`
+  `.cpl` `.msc` `.inf` `.sys` `.drv` `.ocx` `.jar` `.application` `.appref-ms` `.gadget` `.appx` `.appxbundle`
+  `.msix` `.msixbundle` `.appinstaller` `.chm` `.settingcontent-ms` `.library-ms` `.search-ms` `.xll` `.xbap`
+  `.diagcab`.
+* **Code a game or its loader runs** (`.dll` `.so` `.dylib` `.asi` `.node` `.pyd` `.py` `.pyc` `.pyo` `.pyw` `.pyz`
+  `.rpy` `.rpyc` `.rpym` `.rpymc` `.js` `.mjs` `.cjs` `.lua` `.luac` `.class`): only where the entry's kind needs it.
+  Today only `copy` has such a place, the Unity route (BepInEx + XUnity.AutoTranslator, Mono or IL2CPP): `.dll`
+  anywhere under `BepInEx/` or `dotnet/` (the IL2CPP runtime), and `winhttp.dll` at the top (the doorstop proxy that
+  starts BepInEx). A `mod` or `build` entry writes no code. A `.dll` anywhere else (e.g. a replaced
+  `Game_Data/Managed/Assembly-CSharp.dll`, a `version.dll` proxy) is refused.
+* **Not yet:** Ren'Py (`.rpy` / `.rpyc` under `game/`), RPG Maker plugins (`.js` under `js/plugins/`), Lua or Python:
+  no published translation ships them, so they are refused. The first translation that needs one gets its place in
+  `CODE_PLACES` in a new app release, before its entry is published.
+* Anything else (text, images, fonts, configs, game data files) is allowed as before.
 
 ## Publisher signatures
 

@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO))
 
 from arrabha_library import catalog  # noqa: E402
 from arrabha_library.common import LibraryError, path_form  # noqa: E402
-from arrabha_library.zipcheck import README, zip_members  # noqa: E402
+from arrabha_library.zipcheck import README, file_type_problem, zip_members  # noqa: E402
 
 PLACEHOLDER = "https://github.com/OWNER/REPO/releases/download/TAG/FILE.zip"
 DEFAULT_README = ("تعريب {name} إلى العربية.\n"
@@ -98,6 +98,10 @@ def check(entry: dict, zpath: Path) -> list[str]:
         return [f"zip refused: {e.code}: {e.detail}"]
     declared = {x.lower() for x in g["removal"]["delete"] + g["removal"]["restore"]}
     problems += [f"not declared: {r}" for r in members if r.lower() not in declared]
+    bad = file_type_problem("copy", members)
+    if bad:
+        problems.append(f"file type the app never installs here: {bad} (no program; code only where the game's loader "
+                        "needs it, docs/catalog.md \"File types\")")
     if not entry["detect"]:
         problems.append("add --detect (a file or folder only the game has, e.g. Game.exe or Game_Data/)")
     return problems
