@@ -130,6 +130,8 @@ function render() {
   if (!wn) $("whatsnew").setAttribute("aria-label", "ما الجديد: لا جديد الآن");
   const c = s.catalog;
   $("settings-n").hidden = !c.library;
+  if (!appChecking) $("appcheck-t").textContent = c.library ? "يوجد إصدار جديد " + c.library.version : "تحديث البرنامج";
+  $("appcheck").classList.toggle("new", !!c.library);       // the start's own check: a small notice, never a popup
   $("settings").setAttribute("aria-label", c.library ? "الإعدادات، تحديث للبرنامج متاح" : "الإعدادات");
   /* the status bar */
   $("catdate").textContent = c.origin === "cache" ? "الفهرس: آخر نسخة محفوظة" + (c.updated ? " (" + c.updated + ")" : "")
@@ -145,7 +147,7 @@ function render() {
     const lib = c.library;
     bs.push({text: "الإصدار " + lib.version + " من «مكتبة عرّبها» متاح الآن." + (lib.download ? "" : " نزّله من صفحته الرسمية."),
       button: el("span", {class: "bbtns"},
-        lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "نزّل التحديث (" + size(lib.size) + ")",
+        lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "حدّث الآن (" + size(lib.size) + ")",
           onclick: () => appUpdate(lib)}) : null,
         (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
         el("button", {type: "button", class: lib.download ? "ghost" : "secondary", text: "افتح صفحة التنزيل",
@@ -315,6 +317,7 @@ function setView(v) {
 $("view-rows").addEventListener("click", () => setView("rows"));
 $("view-covers").addEventListener("click", () => setView("covers"));
 $("appchanges").addEventListener("click", () => appChangesDialog());
+$("appcheck").addEventListener("click", () => appCheck());
 
 /* ---------------------------------------------------------------- the running job: the side bar's card and the status bar */
 function jobTitle() {
@@ -450,11 +453,12 @@ function settingsPage(body, section) {
     app.push(el("div", {class: "note r"}, el("strong", {text: "الإصدار " + lib.version + " متاح الآن"}),
       el("p", {text: lib.download ? "ننزّله ونتحقق منه، ثم تثبّته بضغطة. تعريباتك المثبّتة تبقى كما هي." : "نزّله من صفحته الرسمية."}),
       el("div", {class: "acts"},
-        lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "نزّل التحديث (" + size(lib.size) + ")", onclick: () => appUpdate(lib)}) : null,
+        lib.download ? el("button", {type: "button", class: "primary", "data-act": "appupdate", "data-lock": "", text: "حدّث الآن (" + size(lib.size) + ")", onclick: () => appUpdate(lib)}) : null,
         (lib.changes_ar || []).length ? el("button", {type: "button", class: "ghost", text: "ما الجديد فيه", onclick: () => libChanges(lib)}) : null,
         el("button", {type: "button", class: "ghost", text: "افتح صفحة التنزيل", onclick: () => api("/api/open-page", {url: lib.url})})),
       el("div", {class: "progress", "data-progress": APP_JOB, hidden: true})));
-  } else if (c.origin !== "cache" && !c.error_ar) app.push(el("p", {class: "small soft", text: "عندك أحدث إصدار."}));
+  } else if (c.origin !== "cache" && !c.error_ar) app.push(el("p", {class: "small soft", text: "لديك أحدث إصدار."}));
+  app.push(el("div", {class: "acts"}, el("button", {type: "button", "data-act": "appcheck", text: "تحقّق الآن من وجود إصدار أحدث", onclick: () => appCheck()})));
   secs.push(setSection("set-app", "تحديث البرنامج", ...app));
   secs.push(setSection("set-lang", "حالة العربية في ألعابي",
     swField("set-langlookup", "اسأل متجر Steam هل في ألعابي عربية رسمية",

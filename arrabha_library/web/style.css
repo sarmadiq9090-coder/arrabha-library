@@ -184,6 +184,8 @@ body.has-detail .panes{grid-template-columns:minmax(0,1fr) var(--detail-w)}
 .sbtn{display:inline-flex;align-items:center;gap:.3rem;border:1px solid transparent;background:none;color:var(--accent-text);font-size:inherit;
   font-weight:600;padding:0 .4rem;height:1.45rem;border-radius:var(--r-s)}
 .sbtn:hover{background:var(--accent-soft)}
+.sb-ver{display:inline-flex;align-items:center;gap:.4rem}
+#appcheck.new{background:var(--accent-soft);border-color:var(--accent-text)}
 #refresh.spin [data-icon] .ic{animation:spin .8s linear infinite}
 .sb-job{display:inline-flex;align-items:center;gap:.35rem;color:var(--run-fg);font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .sb-job:empty{display:none}

@@ -329,6 +329,12 @@ const TESTS = {
 
 /* the keyboard, the narrow window, the pages that are not a list */
 const TESTS_NEW = {
+  async "«تحديث البرنامج» in the footer: checks now and says «لديك أحدث إصدار» (no newer release)"(p) {
+    assert.strictEqual((await p.locator("#appcheck-t").textContent()).trim(), "تحديث البرنامج");
+    await p.locator("#appcheck").click();
+    await waitFor(p, () => [...document.querySelectorAll(".toast")].some((t) => /لديك أحدث إصدار/.test(t.textContent)), "latest", 15000);
+    await p.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+  },
   async "keyboard (e.code): Ctrl+K and / the search, ? the shortcuts, Ctrl+2 a page, arrows, Enter, Esc, F5, no zoom"(p) {
     await page(p, "mine");
     await p.locator(".phead").click();
@@ -597,16 +603,20 @@ const TESTS2 = {
     assert.match(t, /Game Pass/); assert.match(t, /ساردوينكي/);
     assert.strictEqual(await p.locator("#lbody .card").count(), 0);
   },
-  async "the app's update: a badge on the settings, downloaded, checked, then the folder (unsigned catalog)"(p) {
+  async "the app's update: the footer says «يوجد إصدار جديد», a badge on the settings, then one press downloads, checks and starts the official installer (no key embedded)"(p) {
     assert.ok(await p.locator("#settings-n").isVisible(), "the settings show there is an update");
+    assert.match(await p.locator("#appcheck-t").textContent(), /يوجد إصدار جديد 9\.9\.0/);
     await p.locator("#banners button", {hasText: "ما الجديد فيه"}).click();
     await waitFor(p, () => document.getElementById("dlg").open, "changes");
     await p.click("#dlg-x"); await p.waitForTimeout(200);
-    await p.locator('#banners [data-act="appupdate"]').click();
-    await waitFor(p, () => document.getElementById("dlg").open && /التحديث جاهز/.test(document.getElementById("dlg-title").textContent),
-      "update ready", 15000);
-    assert.ok((await dlgState(p)).buttons.includes("افتح المجلد"));
+    await p.locator("#appcheck").click();               // «تحديث البرنامج»: checks now, offers the update
+    await waitFor(p, () => document.getElementById("dlg").open && /تحديث البرنامج/.test(document.getElementById("dlg-title").textContent),
+      "check now", 15000);
+    assert.ok((await dlgState(p)).buttons.some((b) => /^حدّث الآن/.test(b)), JSON.stringify(await dlgState(p)));
+    assert.match(await p.textContent("#dlg"), /ثم نشغّل مثبّته ونغلق المكتبة/);   // the official release: started for the player
     await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+    await p.locator('#banners [data-act="appupdate"]').click();   // one press: the demo never really starts the file
+    await waitFor(p, () => /يُثبَّت التحديث الآن/.test(document.body.textContent), "started and closed", 15000);
   },
 };
 
@@ -634,12 +644,9 @@ const TESTS_SIGNED = {
   },
 };
 const TESTS_SIGNED_UPDATE = {
-  async "a publisher-signed app-update notice offers «ثبّت الآن» (the demo never starts the file)"(p) {
+  async "a publisher-signed app-update notice: one press downloads, checks and starts it (the demo never starts the file)"(p) {
     await p.locator('#banners [data-act="appupdate"]').click();
-    await waitFor(p, () => document.getElementById("dlg").open && /التحديث جاهز/.test(document.getElementById("dlg-title").textContent),
-      "update ready", 15000);
-    assert.ok((await dlgState(p)).buttons.includes("ثبّت الآن"), JSON.stringify(await dlgState(p)));
-    await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+    await waitFor(p, () => /يُثبَّت التحديث الآن/.test(document.body.textContent), "started and closed", 15000);
   },
 };
 

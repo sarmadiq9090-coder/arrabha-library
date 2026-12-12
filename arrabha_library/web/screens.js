@@ -166,10 +166,47 @@ function libChanges(lib) {
   dialog("ما الجديد في الإصدار " + lib.version, changesList([{version: lib.version, items: lib.changes_ar}]),
     [{text: "حسناً", value: true, cls: "primary"}]);
 }
+/* «تحديث البرنامج»: read the catalog again now and say what is there; a newer version is then one press away */
+let appChecking = false;
+async function appCheck() {
+  if (appChecking) return;
+  appChecking = true;
+  const b = $("appcheck");
+  b.disabled = true;
+  $("appcheck-t").textContent = "نتحقّق الآن…";
+  let r;
+  try { r = await api("/api/app-check", {}); } finally { appChecking = false; b.disabled = false; }
+  await load({quiet: true});                      // the banner, the settings badge and this button show what was found
+  if (!r || !r.ok) { toast((r && r.message_ar) || "تعذّر التحقق من وجود إصدار أحدث الآن. لم نغيّر شيئاً.", true); return; }
+  if (r.latest) { toast(r.message_ar); return; }
+  const lib = r.library;
+  const body = [el("p", {text: r.message_ar + (!lib.download ? " نزّله من صفحته الرسمية."
+    : r.can_run ? " ننزّله ونتحقق من بصمته، ثم نشغّل مثبّته ونغلق المكتبة. تعريباتك المثبّتة تبقى كما هي."
+    : " ننزّله ونتحقق من بصمته، ثم نفتح مجلده لتشغّل مثبّته بنفسك. تعريباتك المثبّتة تبقى كما هي.")})];
+  if ((lib.changes_ar || []).length) body.push(...changesList([{version: lib.version, items: lib.changes_ar}]));
+  const v = await dialog("تحديث البرنامج", body, [{text: "لاحقاً", value: false},
+    lib.download ? {text: "حدّث الآن (" + size(lib.size) + ")", value: "go", cls: "primary"} : {text: "افتح صفحة التنزيل", value: "page", cls: "primary"}],
+    {focus: "primary"});
+  if (v === "go") appUpdate(lib);
+  else if (v === "page") api("/api/open-page", {url: lib.url}).then(okOrToast);
+}
+function appClosing() {
+  document.body.replaceChildren(el("main", {class: "closed"}, el("h1", {class: "brand", text: "يُثبَّت التحديث الآن"}),
+    el("p", {text: "أغلقنا المكتبة. أكمل خطوات المثبّت، ثم افتح مكتبة عرّبها من قائمة ابدأ."})));
+  setTimeout(() => window.close(), 1200);
+}
+/* one press: download, check size + sha256, start the checked installer and close (an official / signed release);
+   otherwise the folder is opened for the player to start it. Any mismatch or error: nothing is started or changed. */
 async function appUpdate(lib) {
   const r = await runJob("/api/app-update", {id: APP_JOB, name_ar: "مكتبة عرّبها"});
   if (!r || r._bad || !r.app_update) return;
   const runs = !!r.can_run;
+  if (runs) {
+    const x = await api("/api/app-update-run", {});
+    if (!x.ok) { okOrToast(x); return; }
+    if (x.started) appClosing();
+    return;
+  }
   const v = await dialog("التحديث جاهز", [
     el("p", {text: "نزّلنا الإصدار " + lib.version + " وتحققنا من أنه الملف الصحيح (بصمته تطابق الفهرس)."}),
     el("p", {text: runs ? "اضغط «ثبّت الآن»: نغلق المكتبة ونفتح المثبّت، فاضغط فيه «التالي» حتى ينتهي. تعريباتك المثبّتة تبقى كما هي."
@@ -178,11 +215,8 @@ async function appUpdate(lib) {
   if (!v) return;
   const x = await api("/api/app-update-run", {});
   if (!x.ok) { okOrToast(x); return; }
-  if (x.started) {
-    document.body.replaceChildren(el("main", {class: "closed"}, el("h1", {class: "brand", text: "يُثبَّت التحديث الآن"}),
-      el("p", {text: "أغلقنا المكتبة. أكمل خطوات المثبّت، ثم افتح مكتبة عرّبها من قائمة ابدأ."})));
-    setTimeout(() => window.close(), 1200);
-  } else toast("فتحنا المجلد. الملف اسمه " + x.file + ".");
+  if (x.started) appClosing();
+  else toast("فتحنا المجلد. الملف اسمه " + x.file + ".");
 }
 
 
