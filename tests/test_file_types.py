@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-import sys
 import json
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
