@@ -16,7 +16,7 @@ DEFAULTS = {"theme": "auto", "font": 0, "download_dir": "", "autostart": False, 
             "seen_versions": None, "last_open": "", "last_background": "", "known_games": None,
             "alerted": None, "last_version": "", "followed": None, "auto_reapply": False,
             "rated": None, "followed_ids": None, "auto_update": False, "auto_tried": None, "auto_failed": None,
-            "lang_lookup": True, "list_view": "rows"}
+            "lang_lookup": True, "list_view": "rows", "rate_asked": None}
 _LOCK = threading.RLock()
 
 

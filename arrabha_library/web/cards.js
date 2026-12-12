@@ -82,7 +82,26 @@ function mainAction(g) {
   const tone = needsYou(g) ? "w" : "";
   return {text: p.text, act: p.act || p.text, tone, run: p.run};
 }
-function playOne(g) { return api("/api/play", {id: g.id}).then(okOrToast); }
+async function playOne(g) {
+  const r = await api("/api/play", {id: g.id});
+  okOrToast(r);
+  if (r && r.ask_rate) rateAsk = {g, t: Date.now()};
+  return r;
+}
+/* «قيّم هذا التعريب» once per game (1.3.3): after the first «العب» that follows an install, shown when the player is back
+   in the window (the game took the screen). A toast: it blocks nothing and sends nothing; its button is the usual step
+   (rateOne: the browser notice first). Marked as shown on this PC, so it never comes back for that game. */
+let rateAsk = null;
+const RATE_ASK_AFTER_MS = 30 * 1000;      // Steam itself may take the focus for a moment right after the press
+function showRateAsk() {
+  if (!rateAsk || document.hidden || Date.now() - rateAsk.t < RATE_ASK_AFTER_MS) return;
+  const g = rateAsk.g;
+  rateAsk = null;
+  api("/api/rate_asked", {id: g.id});
+  toast("هل أعجبك تعريب «" + g.name_ar + "»؟ قيّمه ليعرف غيرك.", false, {text: "قيّم هذا التعريب", run: () => rateOne(g)});
+}
+addEventListener("focus", showRateAsk);
+document.addEventListener("visibilitychange", showRateAsk);
 
 /* the translator's honesty note on the card itself (owner 2026-12-12): two lines at most, the whole text in the details */
 function noteLine(g, cls) {
@@ -614,7 +633,7 @@ function actionsFor(g, st, confirmed) {
   const report = {text: "أبلغ عن خطأ في الترجمة", act: "report", run: () => reportOne(g, st)};
   const disable = {text: "عطّل التعريب", act: "disable", run: () => runJob("/api/disable", g)};
   const enable = {text: "فعّل", act: "enable", run: () => runJob("/api/enable", g)};
-  const play = {text: "العب", act: "play", run: () => api("/api/play", {id: g.id}).then(okOrToast)};
+  const play = {text: "العب", act: "play", run: () => playOne(g)};
   const choose = {text: "حدّد مجلد اللعبة", act: "choose", run: () => chooseFolder(g)};
   const rate = {text: g.rated ? "غيّر تقييمك" : "قيّم هذا التعريب", act: "rate", hidden: !g.can_rate, run: () => rateOne(g)};
   let primary = null;

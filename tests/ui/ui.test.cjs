@@ -247,6 +247,28 @@ const TESTS = {
     await page(p, "mine");
     assert.deepStrictEqual(bad, []);
   },
+  async "«قيّم هذا التعريب» is asked once after the first «العب» that follows an install: a small toast when the player is back, the usual browser notice first, never again"(p) {
+    await openGame(p, "click-the-button");
+    await p.locator('#detail [data-act="play"]').first().click();
+    await waitFor(p, () => rateAsk !== null, "the prompt waits for the player to come back from the game");
+    await p.evaluate(() => dispatchEvent(new Event("focus")));
+    assert.strictEqual(await p.locator(".toast", {hasText: "هل أعجبك"}).count(), 0, "not right after the press (Steam takes the focus)");
+    await p.evaluate(() => { rateAsk.t -= 60000; dispatchEvent(new Event("focus")); });
+    const t = p.locator(".toast", {hasText: "هل أعجبك تعريب «"});
+    await waitFor(p, () => [...document.querySelectorAll(".toast")].some((x) => /هل أعجبك/.test(x.textContent)), "the prompt");
+    assert.strictEqual(await t.count(), 1);
+    assert.strictEqual(await t.locator(".toast-act").textContent(), "قيّم هذا التعريب");
+    assert.strictEqual(await t.locator(".toast-x").count(), 1, "it can be closed");
+    const bad = await axeCheck(p, "the rating prompt");
+    await t.locator(".toast-act").click();
+    await waitFor(p, () => document.getElementById("dlg").open, "the browser notice");
+    assert.match(await p.textContent("#dlg-body"), /هذه الخطوة تفتح المتصفح/);
+    await p.locator("#dlg-actions button", {hasText: "لاحقاً"}).click(); await p.waitForTimeout(200);
+    await p.locator('#detail [data-act="play"]').first().click(); await p.waitForTimeout(600);
+    assert.strictEqual(await p.evaluate(() => rateAsk), null, "shown once: never asked again for this game");
+    await closeGame(p);
+    assert.deepStrictEqual(bad, []);
+  },
   async "a Game Pass copy is explained in its details"(p) {
     await openGame(p, "sardoinky");
     assert.match(await panelText(p), /Game Pass/);

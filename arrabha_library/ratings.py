@@ -122,3 +122,27 @@ def remember(gid: str, version: str) -> dict[str, str]:
             cur = dict(list(cur.items())[-MAX_RATED:])
         settings.update(rated=cur)
     return cur
+
+
+# ---------------------------------------------------------------- «قيّم هذا التعريب» asked once per game (1.3.3)
+MAX_ASKED = 500
+
+
+def asked() -> list[str]:
+    v = settings.load()["rate_asked"]
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def should_ask(gid: str, version: str) -> bool:
+    """After a «العب» that follows an install: ask once, for a version that can be rated, never after a rating here."""
+    return bool(_ID.match(gid or "") and VERSION_RE.match(version or "")) and gid not in rated() and gid not in asked()
+
+
+def mark_asked(gid: str) -> list[str]:
+    """Kept on this PC only: the games whose one prompt was shown (never shown again, whatever the player chose)."""
+    if not _ID.match(gid or ""):
+        raise LibraryError("طلب غير معروف.", "bad_id")
+    with settings._LOCK:
+        cur = [x for x in asked() if x != gid] + [gid]
+        settings.update(rate_asked=cur[-MAX_ASKED:])
+    return cur[-MAX_ASKED:]
