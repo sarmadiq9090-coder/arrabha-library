@@ -63,7 +63,8 @@ class RatePrompt(LibCase):
         self.assertIn('api("/api/rate_asked", {id: g.id})', body)
         self.assertIn('toast(', body)
         self.assertIn('{text: "قيّم هذا التعريب", run: () => rateOne(g)}', body)   # rateOne: the browser notice first
-        self.assertNotIn("open", body.replace("rateOne", ""))
+        for opener in ("/api/rate\"", "open-page", "window.open", "location"):      # the prompt opens nothing itself
+            self.assertNotIn(opener, body)
         self.assertNotIn('api("/api/play", {id: g.id}).then(okOrToast)', CARDS)  # every «العب» goes through playOne
 
 
