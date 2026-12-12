@@ -552,7 +552,7 @@ function moreMenu(g, items, alone) {
   const id = "more-" + g.id;
   const wrap = el("div", {class: "menuwrap"});
   const btn = el("button", {type: "button", class: alone ? "primary big" : "big", "data-act": "more", "aria-haspopup": "menu", "aria-expanded": "false",
-    "aria-controls": id, "aria-label": "المزيد: إجراءات أخرى لـ " + g.name_ar, title: "المزيد"}, icon("dots"), alone ? document.createTextNode("الإجراءات") : null);
+    "aria-controls": id, "aria-label": (alone ? "الإجراءات لـ " : "المزيد: إجراءات أخرى لـ ") + g.name_ar, title: alone ? "الإجراءات" : "المزيد"}, icon("dots"), alone ? document.createTextNode("الإجراءات") : null);
   const menu = el("div", {class: "menu", id, role: "menu", "aria-label": "إجراءات أخرى", hidden: true},
     ...items.map((it) => menuButton(it)));
   wireMenu(btn, menu);
