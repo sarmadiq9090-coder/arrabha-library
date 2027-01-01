@@ -597,3 +597,10 @@ dialog[open]{animation:dlg-in .16s ease-out}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}
   .tile:hover .tart{transform:none}}
 @media (forced-colors:active){.nav[aria-current=page],.lrow.sel .rowlink,.tile.sel .tart{outline:2px solid Highlight;outline-offset:-2px}}
+
+/* «تعريبات الفرق» */
+.tmhead{display:grid;gap:.6rem;padding:.9rem .9rem .2rem}.tmhead h2{margin:0;font-size:var(--fs-l);overflow-wrap:anywhere}.tmhead .pill{justify-self:start}
+.tmpic{position:relative;display:block;aspect-ratio:7/4;border-radius:var(--r-m);overflow:hidden;background:var(--idle-bg)}.tmpic img{width:100%;height:100%;object-fit:cover}
+.tmfacts{margin:0}.tmfacts div{display:flex;gap:.8rem;padding:.3rem 0;border-bottom:1px solid var(--hair)}.tmfacts dt{color:var(--muted);flex:0 0 7rem}.tmfacts dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.tmlist{list-style:none;margin:.4rem 0;padding:0;display:grid;gap:.5rem}.tmlist li{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}.tmlist .nm{font-weight:600}
+#team-more{margin:0 auto 1rem;display:flex}

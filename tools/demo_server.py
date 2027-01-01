@@ -268,6 +268,7 @@ def main() -> int:
         news,
         popular,
         ratings,
+        readygames,
         selfupdate,
         server,
         settings,
@@ -321,6 +322,16 @@ def main() -> int:
         "cat-mail-co": {"count": 2, "average": 5}}})                   # under 3: hidden, as in the app
     ratings.load = lambda now=None: fake_ratings
     ratings.cached = lambda: fake_ratings
+    ready_list = readygames.clean({"updated": "2027-01-01", "sources": [          # demo only: the teams' list is not fetched
+        {"id": "one", "name": "فريق المثال", "home": "https://team.example/", "about": "فريق تعريب متطوّع."},
+        {"id": "two", "name": "دليل المثال", "home": "https://guide.example/", "about": "دليل للألعاب المعرّبة."}], "games": [
+        {"id": "hades-ii", "name": "Hades II", "appid": "1145350", "official": "none", "pic": True, "dev": "Supergiant Games", "pub": "Supergiant Games",
+         "year": "2025", "plat": ["Windows", "macOS"], "genres": ["Action", "RPG"], "from": [
+            {"s": "one", "url": "https://team.example/hades"}, {"s": "two", "url": "https://guide.example/hades"}]},
+        {"id": "sekiro", "name": "Sekiro", "official": "", "from": [{"s": "one", "url": "https://team.example/sekiro"}]}]})
+    readygames.load = lambda now=None: ready_list
+    settings.DEFAULTS["list_view"] = "rows"                     # the screen tests walk the rows; covers are checked on their own
+    readygames.picture = lambda gid, kind: (cover_png(gid), "image/png")
     if a.app_update:                     # demo only: the "download" of the installer is local
         def fake_fetch(url, dest, cap, sha256):
             for i in range(1, 11):

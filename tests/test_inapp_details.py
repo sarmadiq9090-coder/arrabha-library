@@ -100,6 +100,7 @@ class InAppDetails(LibCase):
             "<passed to selfupdate.run>",                                        # the checked installer / its folder
             "catalog.report_url(g, installer.load_journal(gid))",               # «أبلغ عن خطأ» (GitHub, own account)
             "<passed to suggest.send>", "<passed to suggest.resend>",           # a line suggestion (site page / GitHub)
+            "readygames.address(str(body.get('id', '')), int(body.get('n') or 0))",   # «تعريبات الفرق»: the page of the team that made it
             "url", "url", "url", "url",   # a game request, a rating, a line report (our site), the Library's own release page
         ]))
 

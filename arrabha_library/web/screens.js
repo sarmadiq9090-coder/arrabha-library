@@ -443,6 +443,64 @@ async function upcomingPage(body) {
   body.replaceChildren(...out);
 }
 
+/* the games other Arabic teams translated, in the same list as ours («كل التعريبات»): a game opens the same details panel with
+   its facts and every translation of it, each with who made it. The button goes to that team's own page */
+const TEAM_STEP = 60, TEAM = "team--";
+let TEAMS = null, teamMax = TEAM_STEP, teamAsked = 0;
+const READY_GENRE = {Action: "أكشن", Adventure: "مغامرات", RPG: "تقمّص أدوار", Strategy: "استراتيجية", Simulation: "محاكاة",
+  Casual: "خفيفة", Indie: "مستقلة", Racing: "سباق", Sports: "رياضة", "Massively Multiplayer": "جماعية ضخمة", "Free To Play": "مجانية"};
+async function loadTeams() {
+  if (TEAMS || Date.now() - teamAsked < 60000) return;
+  teamAsked = Date.now();
+  const r = await api("/api/ready", {});
+  if (!r.games) return;                // offline: our own list is there, the next visit asks again
+  TEAMS = r;
+  if (!S) return;
+  if (PAGE !== "all") { renderNav(); if (SEL) renderDetail(); return; }
+  renderNav();
+  addTeams();
+}
+const teamKey = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
+const sameGame = (x, g) => (x.appid && g.store === "steam" && x.appid === String(g.appid || "")) || teamKey(x.name) === teamKey(g.name_en);
+/* the teams' games our own catalog does not have; one it has shows theirs inside its details */
+function teamGames(q) {
+  if (!TEAMS) return [];
+  const k = teamKey(q);
+  return TEAMS.games.filter((x) => (!q || (k && teamKey(x.name).includes(k))) && !S.games.some((g) => sameGame(x, g)));
+}
+function teamPic(x, cls) {
+  const box = el("span", {class: "art " + cls, "aria-hidden": "true"}), name = () => el("span", {class: "titletile", text: x.name});
+  if (!x.pic) { box.append(name()); return box; }
+  const img = el("img", {class: "pic", src: "/api/ready-pic/" + x.id + "/wide?t=" + encodeURIComponent(TOKEN), alt: "", decoding: "async", loading: "lazy"});
+  img.addEventListener("error", () => img.replaceWith(name()));
+  box.append(img);
+  return box;
+}
+const teamLabel = (x) => x.from.length === 2 ? "تعريبان" : x.from.length > 2 ? x.from.length + " تعريبات" : "عند " + TEAMS.sources[x.from[0].s].name;
+function teamCard(x) {
+  const id = TEAM + x.id, covers = VIEW === "covers", open = () => openGame(id);
+  const li = el("li", {class: "card " + (covers ? "tile" : "lrow") + (SEL === id ? " sel" : ""), "data-id": id});
+  const at = {type: "button", class: covers ? "tilelink" : "rowlink", "data-act": "open", "aria-current": SEL === id ? "true" : null, "aria-label": covers ? x.name + "، " + teamLabel(x) : null, onclick: open};
+  if (covers) li.append(teamPic(x, "tart"), el("button", at, el("bdi", {dir: "auto", text: x.name})), el("span", {class: "tsub", text: teamLabel(x)}));
+  else li.append(el("button", at, teamPic(x, "thumb"), el("span", {class: "rtxt"}, el("bdi", {class: "nm", dir: "auto", text: x.name}), el("span", {class: "sub", text: teamLabel(x)}))));
+  return li;
+}
+function teamOffers(x, title) {
+  return el("div", {class: "dsec"}, el("h3", {text: title}), el("ul", {class: "tmlist"}, ...x.from.map((f, n) => el("li", {},
+    el("span", {class: "nm", text: TEAMS.sources[f.s].name + (f.by ? " (" + f.by + ")" : "")}),
+    el("button", {type: "button", class: "secondary", "data-act": "team-" + n, text: "صفحة التحميل", "aria-label": "صفحة التحميل عند " + TEAMS.sources[f.s].name,
+      onclick: async () => okOrToast(await api("/api/ready-open", {id: x.id, n}))})))),
+  el("p", {class: "soft", text: "الزر يفتح صفحة التعريب في متصفحك، والشكر لمن عرّبها. المكتبة لا تنزّل هذه الملفات ولا تثبّتها."}));
+}
+function teamPanel(x) {
+  const facts = [["المنصة", x.plat.join("، ")], ["الناشر", x.pub], ["المطوّر", x.dev], ["سنة الإصدار", x.year], ["النوع", x.genres.map((g) => READY_GENRE[g]).filter(Boolean).join("، ")],
+    ["العربية الرسمية", {audio: "نعم، نصاً وصوتاً", text: "نعم، نصاً", none: "لا"}[x.official]]].filter((f) => f[1]);
+  return [el("div", {class: "tmhead"}, teamPic(x, "tmpic"), el("h2", {id: "d-title"}, el("bdi", {dir: "auto", text: x.name})),
+    x.owned ? el("span", {class: "pill k", text: "عندك هذه اللعبة"}) : ""),
+  el("div", {class: "dsec"}, el("dl", {class: "tmfacts"}, ...facts.map(([k, v]) => el("div", {}, el("dt", {text: k}), el("dd", {}, el("bdi", {dir: "auto", text: v})))))),
+  teamOffers(x, x.from.length > 1 ? "التعريبات المتوفرة" : "التعريب المتوفر")];
+}
+
 /* «حالة العربية في كل ألعابي»: every game on this PC, ours or not, in one of four states */
 const AR_STATE = {
   ours: ["k", "معرّبة عندنا"],

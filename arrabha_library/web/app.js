@@ -111,19 +111,23 @@ function setN(id, n, label) {
   if (nav && label) nav.setAttribute("aria-label", label + (n ? "، " + n : ""));
 }
 
-function render() {
+/* the side bar's counts */
+function renderNav() {
   const s = S;
-  applySettings(s.settings);
-  $("ver").textContent = s.version;
-  /* the side bar */
   if (!s.query) {
     NAVN.mine = s.games.filter((g) => g.mine).length;
-    NAVN.all = s.games.length;
+    NAVN.all = s.games.length + teamGames("").length;
     NAVN.updates = s.games.filter((g) => g.status && g.status.update_available).length;
   }
   setN("mine-n", NAVN.mine, "ألعابي");
   setN("all-n", NAVN.all, "كل التعريبات");
   setN("updates-n", NAVN.updates, "لها تحديث");
+}
+function render() {
+  const s = S;
+  applySettings(s.settings);
+  $("ver").textContent = s.version;
+  renderNav();
   setN("upcoming-n", s.upcoming_n || 0, "قريباً");
   const wn = (s.whats_new || []).length;
   setN("whatsnew-n", wn, "ما الجديد");
@@ -207,6 +211,7 @@ function pageGames() {
   if (PAGE === "updates") return all.filter((g) => g.status && g.status.update_available);
   return all;
 }
+const OTHERS = "تعريبات أخرى";
 function groupsOf(list) {
   if (PAGE === "mine") {
     const need = [], ready = [], done = [], other = [];
@@ -220,21 +225,39 @@ function groupsOf(list) {
     return [["w", "تحتاج انتباهك", need], ["", "جاهزة للتثبيت", ready], ["k", "مثبّتة", done], ["", "أخرى", other]];
   }
   if (PAGE === "all" && !S.query) {
-    return [["", "على هذا الحاسوب", list.filter((g) => g.mine)], ["", "تعريبات أخرى", list.filter((g) => !g.mine)]];
+    return [["", "على هذا الحاسوب", list.filter((g) => g.mine)], ["", OTHERS, list.filter((g) => !g.mine)]];
   }
   return [["", "", list]];
 }
 function renderChips(base) {
-  const opts = [["", "الكل", base.length], ["installed", "المثبّتة", base.filter((g) => INSTALLED.includes(g.status.state)).length],
+  const opts = [["", "الكل", base.length + (PAGE === "all" && !SORT.scope ? teamGames(S.query).length : 0)], ["installed", "المثبّتة", base.filter((g) => INSTALLED.includes(g.status.state)).length],
     ["new", "المضافة حديثاً", base.filter(isNew).length]];
   $("chips").replaceChildren(...opts.map(([k, t, n]) => el("button", {type: "button", class: "chip", "aria-pressed": String(SHOW === k), "data-show": k,
     onclick: () => { SHOW = k; renderList(); $("chips").querySelector(`[data-show="${k}"]`)?.focus(); }},
     el("span", {text: t}), el("span", {class: "cn", text: String(n)}))));
 }
+/* the teams' games arrived after our list was drawn: put them in beside it (drawing 1000 rows again fetches every picture) */
+function addTeams() {
+  const uls = [...$("lbody").querySelectorAll(".tiles, .lrows")];
+  const theirs = SHOW || SORT.scope || S.query ? [] : teamGames("");
+  const last = uls.find((u) => u.getAttribute("aria-label") === OTHERS), here = uls.find((u) => u !== last);
+  const owned = theirs.filter((x) => x.owned), rest = theirs.filter((x) => !x.owned);
+  if (!theirs.length || rest.length > teamMax || (rest.length && !last) || (owned.length && !here)) { renderList(); return; }
+  for (const [ul, list] of [[here, owned], [last, rest]]) {
+    if (!list.length) continue;
+    ul.append(...list.map(teamCard));
+    const n = ul.previousElementSibling && ul.previousElementSibling.querySelector(".ghn");
+    if (n) n.textContent = String(ul.children.length);
+  }
+  renderChips(pageGames());
+  $("count").textContent = uls.reduce((n, u) => n + u.children.length, 0) + " تعريب";
+}
 function renderList() {
   const s = S;
   const base = pageGames();
   const view = sortFilter(base);
+  if (PAGE === "all") loadTeams();
+  const theirs = PAGE === "all" && !SHOW && !SORT.scope ? teamGames(s.query) : [];
   renderChips(base);
   const body = $("lbody");
   const keep = body.querySelector(".lrows, .tiles, .empty, .nogames") ? body.scrollTop : 0;
@@ -243,9 +266,22 @@ function renderList() {
   const none = PAGE === "mine" && !s.query && s.games.length > 0 && base.length === 0 && !s.catalog.error_ar;
   $("lhead").hidden = none; $("chips").hidden = none || PAGE === "updates";   // nothing to search or filter: the reasons only
   if (none) out.push(noGames(s));
-  else if (!view.length) out.push(emptyState(base));
+  else if (!view.length && !theirs.length) out.push(emptyState(base));
   else {
+    const cards = (games) => games.map(VIEW === "covers" ? tile : row);
+    const split = theirs.length && !s.query;
     for (const [tone, title, games] of groupsOf(view)) {
+      const last = theirs.length && (!split || title === OTHERS), team = !theirs.length ? [] : split ? theirs.filter((x) => x.owned === (title !== OTHERS)) : theirs;
+      if (theirs.length) {
+        if (!games.length && !team.length) continue;
+        const n = games.length + team.length;
+        if (title) out.push(el("h2", {class: "gh " + tone}, el("span", {text: title}), el("span", {class: "ghn", text: String(n)})));
+        out.push(el("ul", {class: VIEW === "covers" ? "tiles" : "lrows", "aria-label": title || TITLE[PAGE]}, ...cards(games), ...team.slice(0, last ? teamMax : undefined).map(teamCard)));
+        if (last && team.length > teamMax) out.push(el("button", {type: "button", id: "team-more", text: "اعرض المزيد", onclick: () => {
+          const at = games.length + teamMax; teamMax += TEAM_STEP; renderList();
+          const uls = $("lbody").querySelectorAll(".tiles, .lrows"); uls[uls.length - 1].children[at]?.querySelector('[data-act="open"]').focus(); }}));
+        continue;
+      }
       if (!games.length) continue;
       if (title) out.push(el("h2", {class: "gh " + tone}, el("span", {text: title}), el("span", {class: "ghn", text: String(games.length)})));
       out.push(el("ul", {class: VIEW === "covers" ? "tiles" : "lrows", "aria-label": title || TITLE[PAGE]}, ...games.map(VIEW === "covers" ? tile : row)));
@@ -254,7 +290,8 @@ function renderList() {
   body.replaceChildren(...out);
   body.scrollTop = keep;
   /* the page's own counts and buttons */
-  $("count").textContent = s.query ? (view.length ? view.length + " نتيجة" : "لا نتائج") : (view.length ? view.length + (PAGE === "updates" ? " تحديث" : " تعريب") : "");
+  const total = view.length + theirs.length;
+  $("count").textContent = s.query ? (total ? total + " نتيجة" : "لا نتائج") : (total ? total + (PAGE === "updates" ? " تحديث" : " تعريب") : "");
   const ready = base.some((g) => g.status.state === "ready");
   $("installall").parentElement.hidden = PAGE !== "mine" || !!s.query || !base.length;
   $("installall").disabled = busyId !== null || !ready;
