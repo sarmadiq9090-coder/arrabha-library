@@ -379,14 +379,16 @@ const UNSIGNED_WHY = "لم يُوقَّع هذا التعريب بمفتاح ن�
 /* ---------------------------------------------------------------- the details panel: everything about one game */
 function renderDetail() {
   if (!SEL || !S) return;
-  const g = S.games.find((x) => x.id === SEL);
-  if (!g) { closeGame(); return; }
+  const their = SEL.startsWith(TEAM) && TEAMS && TEAMS.games.find((x) => TEAM + x.id === SEL);
+  const g = their ? null : S.games.find((x) => x.id === SEL);
+  if (!g && !their) { closeGame(); return; }
   const fk = document.activeElement && $("detail").contains(document.activeElement) ? focusKey(document.activeElement) : null;
   const keepScroll = $("dbody").scrollTop;
-  $("dbody").replaceChildren(...detailPanel(g, g.status || {state: "no_game"}));
+  const also = g && TEAMS && TEAMS.games.find((x) => sameGame(x, g));
+  $("dbody").replaceChildren(...(their ? teamPanel(their) : detailPanel(g, g.status || {state: "no_game"})), ...(also ? [teamOffers(also, "تعريبات أخرى لهذه اللعبة")] : []));
   $("dbody").scrollTop = keepScroll;
   if (fk) restoreFocus(Object.assign(fk, {panel: true}));
-  if (busyId === g.id) pollRender();
+  if (g && busyId === g.id) pollRender();
 }
 
 function detailPanel(g, st) {

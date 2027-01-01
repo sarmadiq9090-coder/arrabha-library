@@ -34,6 +34,7 @@ from . import (
     news,
     popular,
     ratings,
+    readygames,
     selfupdate,
     settings,
     storage,
@@ -756,6 +757,11 @@ def api_post(path: str, body: dict) -> dict:
         return {"ok": True, "followed": popular.follow(str(body.get("name", "")), body.get("on") is True)}
     if path == "/api/arabic-status":                    # «حالة العربية في كل ألعابي»: known now, the rest fills in
         return mygames.arabic_status(STATE.catalog()["games"])
+    if path == "/api/ready":                            # «تعريبات الفرق»: made by other teams, opened on their own sites
+        return readygames.view()
+    if path == "/api/ready-open":
+        open_external(readygames.address(str(body.get("id", "")), int(body.get("n") or 0)))
+        return {"ok": True}
     if path == "/api/upcoming":                         # «قريباً»: announced, nothing to download yet
         return {"ok": True, "upcoming": upcoming_view()}
     if path == "/api/notify-done":                      # a job ended while the window was minimised: one notification
@@ -960,7 +966,7 @@ class Handler(BaseHTTPRequestHandler):
                          ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
                          ".ico": "image/x-icon"}.get(p.suffix) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
                 return self._send(200, p.read_bytes(), ctype)
-            img = u.path.startswith(("/api/cover/", "/api/shot/"))
+            img = u.path.startswith(("/api/cover/", "/api/shot/", "/api/ready-pic/"))
             if u.path.startswith("/api/") and not self._token_ok(q if img else None):
                 return self.send_json({"ok": False, "message_ar": "مرفوض"}, 403)
             if u.path == "/api/ping":
@@ -970,6 +976,12 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/cover/([a-z0-9][a-z0-9-]{0,63})", u.path)
             if m:
                 got = cover_for(m.group(1))
+                if not got:
+                    return self.send_json({"ok": False}, 404)
+                return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})
+            m = re.fullmatch(r"/api/ready-pic/([a-z0-9][a-z0-9-]{0,79})/(cover|wide)", u.path)
+            if m:
+                got = readygames.picture(m.group(1), m.group(2))
                 if not got:
                     return self.send_json({"ok": False}, 404)
                 return self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=86400"})

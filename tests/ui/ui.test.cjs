@@ -97,6 +97,23 @@ const TESTS = {
     assert.strictEqual(await row.locator("button").count(), 2, "a row: open + ONE main button");
     assert.strictEqual(await row.locator('.go[data-act="play"]').count(), 1, "installed: «العب» is the row's button");
   },
+  async "every game in one place: the teams' games beside ours, their facts and makers in the same panel"(p) {
+    await page(p, "all"); await p.waitForSelector('[data-id="team--sekiro"]');
+    for (const v of ["rows", "covers"]) {
+      await p.click("#view-" + v); await p.waitForTimeout(300);
+      assert.strictEqual(await p.locator('#lbody [data-id^="team--"]').count(), 2, v);
+      assert.ok(await p.locator('#lbody .card:not([data-id^="team--"])').count() > 2, "ours are there too");
+    }
+    await p.click('[data-id="team--hades-ii"] [data-act="open"]'); await p.waitForSelector(".tmlist");
+    assert.match(await p.textContent("#detail"), /Hades II[^]*المنصة[^]*الناشر[^]*فريق المثال[^]*دليل المثال/);
+    assert.strictEqual(await p.locator(".tmlist button").count(), 2, "one button for each maker");
+    for (const scheme of ["light", "dark"]) { await p.emulateMedia({colorScheme: scheme}); await p.waitForTimeout(200); assert.deepStrictEqual(await axeCheck(p, "a team game " + scheme), []); }
+    await p.emulateMedia({colorScheme: "light"});
+    if (process.env.SHOT) { await p.waitForTimeout(500); await p.screenshot({path: process.env.SHOT}); }
+    await p.click("#dclose"); await p.fill("#q", "sekiro"); await p.waitForTimeout(900);
+    assert.strictEqual(await p.locator('#lbody .card').count(), 1, "one search for all");
+    await p.click("#qclear"); await p.click("#view-rows"); await p.waitForTimeout(400);
+  },
   async "a dialog opened from another dialog keeps its text and buttons (the stale close event)"(p) {
     await menu(p, "#problem", "#help");
     await waitFor(p, () => document.getElementById("dlg").open, "help");

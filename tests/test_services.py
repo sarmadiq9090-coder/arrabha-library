@@ -706,8 +706,8 @@ class PageHooks(LibCase):
         self.assertIsNone(server.api_post("/api/heartbeat", {})["job"])
 
     def test_list_view_setting(self):
-        self.assertEqual(settings.public()["list_view"], "rows")
-        self.assertEqual(server.api_post("/api/settings", {"list_view": "covers"})["settings"]["list_view"], "covers")
+        self.assertEqual(settings.public()["list_view"], "covers")
+        self.assertEqual(server.api_post("/api/settings", {"list_view": "rows"})["settings"]["list_view"], "rows")
         with self.assertRaises(LibraryError):
             server.api_post("/api/settings", {"list_view": "tiles"})
-        self.assertEqual(settings.public()["list_view"], "covers")
+        self.assertEqual(settings.public()["list_view"], "rows")
